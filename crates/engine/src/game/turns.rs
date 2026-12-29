@@ -1830,8 +1830,10 @@ fn finish_enter_phase(state: &mut GameState, next: Phase, events: &mut Vec<GameE
     // grant carries the ability's text; a granted ability with activation
     // restrictions reads its donors' values at announcement to tell its own
     // restrictions from the grant's (Quicksilver Elemental activating, in main 2,
-    // an ability it gained from a creature that died in main 1). Every other entry
-    // is history.
+    // an ability it gained from a creature that died in main 1). CR 603.7e +
+    // CR 113.7a: it also keeps the last known information of each waiting delayed
+    // ability's source (Deathknell Kami, destroyed before its "at the beginning of
+    // the next end step"). Every other entry is history.
     let readable = state.readable_own_copy_sources();
     state.lki_cache.clear();
     state.lki_copiable_values.clear();

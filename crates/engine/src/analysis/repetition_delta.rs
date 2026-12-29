@@ -4307,6 +4307,7 @@ impl AdvanceOperands for TriggerSourceContext {
             gift_recipient: _,
             cast_cost_paid_object,
             granting_object,
+            followed_from,
             subject_scope: _,
         } = self;
         identity.operands(f);
@@ -4324,6 +4325,7 @@ impl AdvanceOperands for TriggerSourceContext {
         mana_spent_source_snapshots.operands(f);
         cast_cost_paid_object.operands(f);
         granting_object.operands(f);
+        followed_from.operands(f);
     }
 }
 

@@ -30,6 +30,11 @@ use crate::types::zones::Zone;
 /// card. Otherwise the moved source is a new object (CR 400.7) and the
 /// delayed ability keeps the original capture: Defiant Vanguard destroyed in
 /// response to its blocks trigger still names the Vanguard that blocked.
+///
+/// The found object is not the ability's source (CR 113.7 + CR 400.7), so a
+/// followed binding records the object it was followed from: the permanent an
+/// unearth ability returned is found by its delayed "exile it", whose source is
+/// still the card that was in the graveyard.
 pub(crate) fn delayed_source_context(
     state: &GameState,
     ability: &ResolvedAbility,
@@ -47,8 +52,11 @@ pub(crate) fn delayed_source_context(
         && ability.finds_source_successor(state)
     {
         if let Some(obj) = state.objects.get(&delayed_source_id) {
+            let source = source_context.ability_source_ref();
             source_context.identity.expected_zone = obj.zone;
             source_context.identity.reference.incarnation = obj.incarnation;
+            source_context.followed_from =
+                (source != source_context.identity.reference).then_some(source);
         }
     }
     Some(source_context)
@@ -86,8 +94,8 @@ fn untriggered_source_context(
             .cloned()
             .or_else(|| live.map(latch))?;
         context.identity.reference = pin;
-        // CR 608.2h: the exit record is dropped at the next step change, so the
-        // delayed ability keeps its own copy.
+        // CR 608.2h: the context describes the source as it left, not as the
+        // object it became.
         context.lki = lki.clone();
         return Some(context);
     }

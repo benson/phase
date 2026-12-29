@@ -1582,6 +1582,13 @@ pub struct TriggerSourceContext {
     /// CR 201.5a: the granter stamped on the trigger definition this context was handed with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granting_object: Option<ObjectIncarnationRef>,
+    /// CR 603.7e + CR 113.7 + CR 400.7: set when `identity` was moved on to the
+    /// new object a delayed ability's source became, so that "this card" finds it
+    /// (`delayed_trigger::delayed_source_context`): the object that is still the
+    /// ability's source. `lki` describes it. `None` while `identity` names the
+    /// source itself. Read through [`Self::ability_source_ref`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub followed_from: Option<ObjectIncarnationRef>,
     /// Which incarnation of this source a self-subject matcher may read while
     /// trigger matching is in progress. Matching-local: the trigger collector
     /// sets `DepartureWindow` only on a clone it passes to matchers, so every
@@ -1663,6 +1670,7 @@ impl PartialEq for TriggerSourceContext {
             gift_recipient,
             cast_cost_paid_object,
             granting_object,
+            followed_from,
             subject_scope,
         } = self;
         identity == &other.identity
@@ -1712,6 +1720,7 @@ impl PartialEq for TriggerSourceContext {
             && gift_recipient == &other.gift_recipient
             && cast_cost_paid_object == &other.cast_cost_paid_object
             && granting_object == &other.granting_object
+            && followed_from == &other.followed_from
             && (crate::types::mana::rendering_strict()
                 || (printing == &other.printing && subject_scope == &other.subject_scope))
     }
@@ -1768,6 +1777,7 @@ impl std::fmt::Debug for TriggerSourceContext {
             gift_recipient,
             cast_cost_paid_object,
             granting_object,
+            followed_from,
             subject_scope: _,
         } = self;
         let mut debug = formatter.debug_struct("TriggerSourceContext");
@@ -1850,11 +1860,21 @@ impl std::fmt::Debug for TriggerSourceContext {
         if granting_object.is_some() {
             debug.field("granting_object", granting_object);
         }
+        if followed_from.is_some() {
+            debug.field("followed_from", followed_from);
+        }
         debug.finish()
     }
 }
 
 impl TriggerSourceContext {
+    /// CR 113.7 + CR 603.7e + CR 400.7: the exact object that is the ability's
+    /// source, which for a delayed ability can be an earlier object than the one
+    /// `identity` lets its effect find.
+    pub(crate) fn ability_source_ref(&self) -> ObjectIncarnationRef {
+        self.followed_from.unwrap_or(self.identity.reference)
+    }
+
     /// Whether the pre-departure source was owned or controlled by `player`.
     /// This is a conservative retention-candidate test for CR 800.4a, not proof
     /// that the source leaves: a control-changing effect ends first, and only an
@@ -57343,6 +57363,9 @@ impl GameState {
     /// holder an ability whose intrinsic restrictions can come from the stamped
     /// donor's copiable values, so the table also keeps every donor incarnation
     /// a live grant names until the first step transition after the grant ends.
+    /// CR 603.7e + CR 113.7a: a waiting delayed ability's source is read as it last
+    /// existed once it has left, however many steps pass before the ability
+    /// triggers, so `lki_by_incarnation` also keeps the source of each one.
     /// Everything else is history. The loop-normalisation clone prunes the values table by
     /// `retain_own_copy_source_values` alone and `lki_by_incarnation` by
     /// `retain_carrier_referenced_lki` (comparison only: the donor's values are
@@ -57358,9 +57381,20 @@ impl GameState {
             .chain(self.granted_ability_donor_incarnations())
             .collect();
         self.retain_own_copy_source_values(&readable_values);
+        let readable_records: HashSet<ObjectIncarnationRef> = own_copy_sources
+            .iter()
+            .copied()
+            .chain(self.delayed_triggers.iter().filter_map(|delayed| {
+                delayed
+                    .ability
+                    .trigger_source
+                    .as_ref()
+                    .map(TriggerSourceContext::ability_source_ref)
+            }))
+            .collect();
         self.lki_by_incarnation = retain_named_incarnations(
             std::mem::take(&mut self.lki_by_incarnation),
-            own_copy_sources,
+            &readable_records,
         );
     }
 
@@ -57933,7 +57967,7 @@ impl GameState {
         /// the LKI snapshot, the attachments and linked-exile snapshots, the trigger
         /// entries' occurrences and layer-6 grant generations, the captured combat
         /// target, the saddle riders, every mana-spent source snapshot, the cast's paid
-        /// object and the granting object.
+        /// object, the granting object and the source a delayed ability was followed from.
         fn trigger_source_context_incarnations<I, G>(
             context: &mut TriggerSourceContext,
             incarnations: &mut I,
@@ -57991,6 +58025,7 @@ impl GameState {
                 gift_recipient: _,
                 cast_cost_paid_object,
                 granting_object,
+                followed_from,
                 subject_scope: _,
             } = context;
             let ObjectIdentityBinding {
@@ -58031,6 +58066,9 @@ impl GameState {
             }
             if let Some(granting) = granting_object {
                 incarnations(granting.object_id, &mut granting.incarnation);
+            }
+            if let Some(source) = followed_from {
+                incarnations(source.object_id, &mut source.incarnation);
             }
         }
         /// A `TriggerEntry` carries no `TriggerDefinitionRef`: its source *is* the

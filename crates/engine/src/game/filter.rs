@@ -5774,43 +5774,28 @@ pub(super) fn stack_ability_source_matches(
             ..
         } => {
             if let Some(source) = &ability.trigger_source {
-                let pin = source.identity.reference;
                 // CR 603.7e + CR 113.7a: a delayed ability's identity may follow its
-                // source to the card it became (`delayed_source_context`), so that
-                // "this card" finds it. That card is not the source, which is judged
-                // as it was captured when the delayed ability was created.
-                if source.identity.expected_zone != Zone::Battlefield
-                    && state
-                        .stack_trigger_firings
-                        .get(&entry.id)
-                        .is_some_and(|firing| firing.is_delayed())
-                {
-                    return matches_target_filter_on_lki_snapshot_for_incarnation(
-                        state,
-                        pin.object_id,
-                        &source.lki,
-                        filter,
-                        ctx,
-                        pin.incarnation,
-                    );
+                // source to the object it became (`delayed_source_context`), so that
+                // "this card" finds it. That object is not the source, so it never
+                // answers for one that has left.
+                if source.followed_from.is_none() {
+                    if let crate::types::game_state::TriggerSourceRead::ExactLive(object) =
+                        source.source_read(state)
+                    {
+                        return live_ability_source_matches(state, object, filter, ctx);
+                    }
                 }
-                return match source.source_read(state) {
-                    crate::types::game_state::TriggerSourceRead::ExactLive(object) => {
-                        live_ability_source_matches(state, object, filter, ctx)
-                    }
-                    crate::types::game_state::TriggerSourceRead::Latched(_) => {
-                        let lki = exit_lki_for_incarnation(state, pin.object_id, pin.incarnation)
-                            .unwrap_or(&source.lki);
-                        matches_target_filter_on_lki_snapshot_for_incarnation(
-                            state,
-                            pin.object_id,
-                            lki,
-                            filter,
-                            ctx,
-                            pin.incarnation,
-                        )
-                    }
-                };
+                let pin = source.ability_source_ref();
+                let lki = exit_lki_for_incarnation(state, pin.object_id, pin.incarnation)
+                    .unwrap_or(&source.lki);
+                return matches_target_filter_on_lki_snapshot_for_incarnation(
+                    state,
+                    pin.object_id,
+                    lki,
+                    filter,
+                    ctx,
+                    pin.incarnation,
+                );
             }
             (
                 ability.source_id,

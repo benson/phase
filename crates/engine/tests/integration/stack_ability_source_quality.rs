@@ -69,6 +69,9 @@ const MIRRORWORKS: &str = "Whenever another nontoken artifact you control enters
 const MISHRAS_BAUBLE: &str = "{T}, Sacrifice this artifact: Look at the top card of target player's library. Draw a card at the beginning of the next turn's upkeep.";
 const TRANSLUMINANT: &str = "{W}, Sacrifice this creature: Create a 1/1 white Spirit creature token with flying at the beginning of the next end step.";
 const MURDER: &str = "Destroy target creature.";
+const DREGSCAPE_ZOMBIE: &str = "Unearth {B} ({B}: Return this card from your graveyard to the battlefield. It gains haste. Exile it at the beginning of the next end step or if it would leave the battlefield. Unearth only as a sorcery.)";
+const ASHNODS_HARVESTER: &str = "Whenever this creature attacks, exile target card from a graveyard.\nUnearth {1}{B} ({1}{B}: Return this card from your graveyard to the battlefield. It gains haste. Exile it at the beginning of the next end step or if it would leave the battlefield. Unearth only as a sorcery.)";
+const DEATHKNELL_KAMI: &str = "Flying\n{2}: This creature gets +1/+1 until end of turn. Sacrifice it at the beginning of the next end step.\nSoulshift 1 (When this creature dies, you may return target Spirit card with mana value 1 or less from your graveyard to your hand.)";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -663,6 +666,106 @@ fn a_delayed_ability_of_a_sacrificed_card_keeps_its_source() {
         };
         assert_eq!(offered(&r, P0, copy_action(&r, tawnos)), expected);
         assert_eq!(offered(&r, P0, copy_action(&r, echo)), [delayed]);
+    }
+}
+
+/// V7d. CR 603.7e + CR 113.7 + CR 400.7: unearth is activated from the
+/// graveyard, so its delayed exile comes from the card that was there. The
+/// permanent it returned is a new object, whose types say nothing about it.
+#[test]
+fn the_delayed_exile_of_unearth_comes_from_the_graveyard_card() {
+    for artifact_card in [false, true] {
+        let mut s = main_phase();
+        s.at_phase(Phase::PostCombatMain);
+        let tawnos = tawnos(&mut s, P0);
+        let echo = echo(&mut s, P0);
+        let transmuter = transmuter(&mut s, P0);
+        let rod = rod(&mut s, P0);
+        let card = if artifact_card {
+            s.add_creature_to_graveyard(P0, "Ashnod's Harvester", 3, 1)
+                .as_artifact_creature()
+                .from_oracle_text_with_keywords(&["Unearth"], ASHNODS_HARVESTER)
+                .id()
+        } else {
+            s.add_creature_to_graveyard(P0, "Dregscape Zombie", 2, 1)
+                .from_oracle_text_with_keywords(&["Unearth"], DREGSCAPE_ZOMBIE)
+                .id()
+        };
+        let mut r = started(s);
+        assert_eq!(has_type(&r, card, CoreType::Artifact), artifact_card);
+        let unearth = r.state().objects[&card]
+            .abilities
+            .iter()
+            .position(|a| a.activation_zone == Some(Zone::Graveyard))
+            .expect("unearth ability");
+        activate(&mut r, P0, card, unearth, None);
+        resolve_all(&mut r);
+        assert_eq!(r.state().objects[&card].zone, Zone::Battlefield);
+        // Give the permanent the opposite answer.
+        activate(&mut r, P0, transmuter, usize::from(artifact_card), on(card));
+        resolve_all(&mut r);
+        r.advance_to_end_step();
+        assert_eq!(r.state().phase, Phase::End);
+        assert_eq!(r.state().objects[&card].zone, Zone::Battlefield);
+        assert_eq!(has_type(&r, card, CoreType::Artifact), !artifact_card);
+        assert_eq!(r.state().stack.len(), 1, "the delayed exile");
+        let exile = r.state().stack.back().expect("delayed exile").id;
+        fill_mana(&mut r);
+        let rod_ability = activate(&mut r, P0, rod, 0, at(P1));
+
+        let expected = if artifact_card {
+            sorted([exile, rod_ability])
+        } else {
+            vec![rod_ability]
+        };
+        assert_eq!(offered(&r, P0, copy_action(&r, tawnos)), expected);
+        assert_eq!(offered(&r, P0, copy_action(&r, echo)), [exile]);
+    }
+}
+
+/// V7e. CR 113.7a + CR 608.2h: a source that changed after its delayed ability
+/// was created, and left in an earlier step, is judged as it last existed.
+#[test]
+fn a_delayed_ability_reads_a_source_that_left_in_an_earlier_step() {
+    for artifact in [true, false] {
+        let mut s = main_phase();
+        let tawnos = tawnos(&mut s, P0);
+        let echo = echo(&mut s, P0);
+        let transmuter = transmuter(&mut s, P0);
+        let rod = rod(&mut s, P0);
+        let kami = s
+            .add_creature(P0, "Deathknell Kami", 0, 1)
+            .from_oracle_text_with_keywords(&["Flying", "Soulshift"], DEATHKNELL_KAMI)
+            .id();
+        let murder = instant(&mut s, P0, "Murder", MURDER);
+        let mut r = started(s);
+        activate(&mut r, P0, kami, 0, None);
+        resolve_all(&mut r);
+        if artifact {
+            activate(&mut r, P0, transmuter, 0, on(kami));
+            resolve_all(&mut r);
+        }
+        assert_eq!(has_type(&r, kami, CoreType::Artifact), artifact);
+        cast(&mut r, P0, murder, kami);
+        resolve_all(&mut r);
+        assert_eq!(r.state().phase, Phase::PreCombatMain);
+        assert_eq!(r.state().objects[&kami].zone, Zone::Graveyard);
+        r.advance_to_combat();
+        r.declare_attackers(&[]).expect("no attack");
+        r.advance_to_end_step();
+        assert_eq!(r.state().phase, Phase::End);
+        assert_eq!(r.state().stack.len(), 1, "the delayed sacrifice");
+        let sacrifice = r.state().stack.back().expect("delayed sacrifice").id;
+        fill_mana(&mut r);
+        let rod_ability = activate(&mut r, P0, rod, 0, at(P1));
+
+        let expected = if artifact {
+            sorted([sacrifice, rod_ability])
+        } else {
+            vec![rod_ability]
+        };
+        assert_eq!(offered(&r, P0, copy_action(&r, tawnos)), expected);
+        assert_eq!(offered(&r, P0, copy_action(&r, echo)), [sacrifice]);
     }
 }
 

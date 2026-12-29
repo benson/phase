@@ -4118,6 +4118,7 @@ impl GameObject {
                 gift_recipient: self.gift_recipient,
                 cast_cost_paid_object: self.cast_cost_paid_object.clone(),
                 granting_object: None,
+                followed_from: None,
                 subject_scope: crate::types::game_state::SubjectIncarnationScope::Live,
             }),
             power: (self.power).into(),
