@@ -130,9 +130,15 @@ pub(crate) fn retarget_dependencies(filter: &TargetFilter) -> RetargetDeps {
         TargetFilter::Or { filters } | TargetFilter::And { filters } => {
             RetargetDeps::all(filters.iter().map(retarget_dependencies))
         }
-        TargetFilter::StackAbility { controller, .. } => controller
-            .as_ref()
-            .map_or(RetargetDeps::Independent, controller_deps),
+        TargetFilter::StackAbility {
+            controller, source, ..
+        } => RetargetDeps::all(
+            controller
+                .as_ref()
+                .map(controller_deps)
+                .into_iter()
+                .chain(source.as_deref().map(retarget_dependencies)),
+        ),
         TargetFilter::TrackedSetFiltered { filter, .. } => retarget_dependencies(filter),
         TargetFilter::ChosenDamageSource { filter } => filter
             .as_deref()

@@ -5442,10 +5442,19 @@ fn scan_target_filter(x: &TargetFilter, ctx: FilterReadContext, mode: ScanMode) 
             }
             acc
         }
-        TargetFilter::StackAbility { controller, .. } => {
+        TargetFilter::StackAbility {
+            controller,
+            tag: _,
+            kind: _,
+            source,
+        } => {
             let mut acc = Axes::NONE;
             if let Some(x) = controller {
                 acc = acc.or(scan_controller_ref(x));
+            }
+            // CR 113.7: the quality is asked of the ability's source object.
+            if let Some(x) = source {
+                acc = acc.or(scan_target_filter(x, ctx, mode));
             }
             acc
         }

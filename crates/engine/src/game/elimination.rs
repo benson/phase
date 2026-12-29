@@ -4523,8 +4523,9 @@ fn do_eliminate(
                 player_id: new_holder,
             });
             // CR 727.2: "Whenever a player takes the initiative, that player ventures
-            // into Undercity." Push as a pending trigger so it goes on the stack.
-            let source_id = crate::game::dungeon::dungeon_sentinel_id(new_holder);
+            // into Undercity." Push as a pending trigger so it goes on the stack. This
+            // triggered ability has no source; the dungeon sentinel is a room's.
+            let source_id = ObjectId(0);
             let venture_ability = crate::types::ability::ResolvedAbility::new(
                 crate::types::ability::Effect::VentureInto {
                     dungeon: crate::game::dungeon::DungeonId::Undercity,

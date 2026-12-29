@@ -13,7 +13,7 @@ use nom::Parser;
 
 use super::bridge::nom_on_lower;
 use super::error::{oracle_err, OracleError, OracleResult};
-use super::primitives::{parse_color, parse_number, scan_preceded};
+use super::primitives::{parse_article, parse_color, parse_number, scan_preceded};
 use crate::parser::oracle_util::GRANTING_SELF_PLACEHOLDER;
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::{
@@ -1025,9 +1025,28 @@ pub fn parse_the_player_recipient(input: &str) -> OracleResult<'_, TargetFilter>
 ///
 /// A trailing controller phrase ("an opponent controls") and/or "that targets
 /// [only] …" clause is consumed and conjoined onto every leg.
+///
+/// CR 113.7: when every leg is an ability, a "from a[n] <quality> source"
+/// qualifier restricts each leg's source. One this grammar cannot fully read
+/// stays in the remainder; callers refuse it with [`parse_ability_source_lead`].
 pub fn parse_stack_object_target(input: &str) -> OracleResult<'_, TargetFilter> {
     let (rest, mut legs) = parse_stack_object_legs(input)?;
     let (rest, controller) = opt(preceded(tag(" "), parse_controller_suffix)).parse(rest)?;
+    let rest = match parse_ability_source_qualifier(rest) {
+        Ok((after, quality))
+            if legs
+                .iter()
+                .all(|leg| matches!(leg, TargetFilter::StackAbility { .. })) =>
+        {
+            for leg in &mut legs {
+                if let TargetFilter::StackAbility { source, .. } = leg {
+                    *source = Some(Box::new(quality.clone()));
+                }
+            }
+            after
+        }
+        Ok(_) | Err(_) => rest,
+    };
     let (rest, properties) =
         match crate::parser::oracle_target::parse_that_clause_suffix(rest, None) {
             Some((properties, consumed)) => (&rest[consumed..], properties),
@@ -1074,6 +1093,7 @@ fn parse_stack_object_legs(input: &str) -> OracleResult<'_, Vec<TargetFilter>> {
                     controller: None,
                     tag: None,
                     kind: None,
+                    source: None,
                 },
             ],
             alt((
@@ -1088,6 +1108,59 @@ fn parse_stack_object_legs(input: &str) -> OracleResult<'_, Vec<TargetFilter>> {
         parse_ability_spell_disjunction,
     ))
     .parse(input)
+}
+
+/// CR 113.7: parse the " from a[n] <quality> source" qualifier of a targeted
+/// stack ability, including a trailing "that's not a commander".
+///
+/// The noun "source" is required: "from an artifact, creature, enchantment, or
+/// land" (Interdict) names permanents (CR 109.2), not sources. The qualifier must
+/// end the target phrase, so an unread tail is an error, never a wider filter.
+pub(crate) fn parse_ability_source_qualifier(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (rest, _) = parse_ability_source_lead(input)?;
+    // "another" is itself the determiner, and the type-phrase reader needs it.
+    let (rest, _) = alt((parse_article, value((), peek(tag("another "))))).parse(rest)?;
+    let (mut quality, after_quality) =
+        crate::parser::oracle_target::parse_type_phrase_folding(rest);
+    if after_quality.len() == rest.len()
+        || matches!(quality, TargetFilter::Any | TargetFilter::None)
+    {
+        return Err(oracle_err(input));
+    }
+    // The type-phrase reader may already have consumed the separating space.
+    let (rest, _) = preceded(opt(tag(" ")), tag("source")).parse(after_quality)?;
+    let (rest, not_commander) = opt(parse_not_a_commander_clause).parse(rest)?;
+    if not_commander.is_some() {
+        let TargetFilter::Typed(typed) = &mut quality else {
+            return Err(oracle_err(input));
+        };
+        // CR 903.3: the shape "noncommander" lowers to.
+        typed.properties.push(FilterProp::Not {
+            prop: Box::new(FilterProp::IsCommander),
+        });
+    }
+    let (rest, _) = peek(alt((
+        value((), eof),
+        value((), alt((tag("."), tag(","), tag(" unless "), tag(" and ")))),
+    )))
+    .parse(rest)?;
+    Ok((rest, quality))
+}
+
+/// The lead of a source qualifier. A remainder that starts with it carries a
+/// restriction [`parse_ability_source_qualifier`] could not read.
+pub(crate) fn parse_ability_source_lead(input: &str) -> OracleResult<'_, ()> {
+    value((), tag(" from ")).parse(input)
+}
+
+/// CR 903.3: " that's not a commander" (and the other negated copulas).
+fn parse_not_a_commander_clause(input: &str) -> OracleResult<'_, ()> {
+    let (clause, _) = tag(" ").parse(input)?;
+    let Some((rest, _, true)) = crate::parser::oracle_target::parse_relative_clause_intro(clause)
+    else {
+        return Err(oracle_err(input));
+    };
+    value((), tag("a commander")).parse(rest)
 }
 
 /// Parse the ability-kind spelling axis of a stack-object phrase.
@@ -1206,6 +1279,7 @@ fn parse_ability_kind_leg(input: &str) -> OracleResult<'_, TargetFilter> {
         controller: None,
         tag: None,
         kind,
+        source: None,
     })
     .parse(input)
 }
@@ -2549,6 +2623,7 @@ mod tests {
                             controller: None,
                             tag: None,
                             kind: None,
+                            source: None,
                         },
                         noncreature_spell_leg(),
                     ],
@@ -2556,6 +2631,125 @@ mod tests {
                 "both ability-kind orders name the same legal set: {phrase}"
             );
         }
+    }
+
+    /// CR 113.7: every printed "from a[n] <quality> source" phrase, with the
+    /// text that follows it on its card, reads into an exact source filter.
+    #[test]
+    fn ability_source_qualifier_reads_every_printed_quality() {
+        let card_type = |ty| TargetFilter::Typed(TypedFilter::new(ty));
+        let artifact = || card_type(TypeFilter::Artifact);
+        for (phrase, expected, expected_rest) in [
+            // Weaver of Harmony
+            (
+                " from an enchantment source",
+                card_type(TypeFilter::Enchantment),
+                "",
+            ),
+            // Tawnos, Scientist Supreme, Rust, Brown Ouphe
+            (" from an artifact source.", artifact(), "."),
+            // Echo, Perceptive Prodigy
+            (
+                " from a creature source",
+                card_type(TypeFilter::Creature),
+                "",
+            ),
+            // Abstruse Archaic
+            (
+                " from a colorless source",
+                TargetFilter::Typed(TypedFilter::default().properties(vec![
+                    FilterProp::ColorCount {
+                        comparator: Comparator::EQ,
+                        count: 0,
+                    },
+                ])),
+                "",
+            ),
+            // The Peregrine Dynamo
+            (
+                " from another legendary source that's not a commander",
+                TargetFilter::Typed(TypedFilter::default().properties(vec![
+                    FilterProp::Another,
+                    FilterProp::HasSupertype {
+                        value: Supertype::Legendary,
+                    },
+                    FilterProp::Not {
+                        prop: Box::new(FilterProp::IsCommander),
+                    },
+                ])),
+                "",
+            ),
+            // Ayesha Tanaka
+            (
+                " from an artifact source unless that ability's controller pays {w}",
+                artifact(),
+                " unless that ability's controller pays {w}",
+            ),
+            // Dissonant Wave
+            (
+                " from a noncreature source",
+                card_type(TypeFilter::Non(Box::new(TypeFilter::Creature))),
+                "",
+            ),
+            // Green Slime
+            (
+                " from an artifact or enchantment source",
+                TargetFilter::Or {
+                    filters: vec![artifact(), card_type(TypeFilter::Enchantment)],
+                },
+                "",
+            ),
+            // Ouphe Vandals
+            (
+                " from an artifact source and destroy that artifact",
+                artifact(),
+                " and destroy that artifact",
+            ),
+            (" from an artifact source, then", artifact(), ", then"),
+        ] {
+            let (rest, quality) = parse_ability_source_qualifier(phrase)
+                .unwrap_or_else(|error| panic!("{phrase}: {error:?}"));
+            assert_eq!(quality, expected, "{phrase}");
+            assert_eq!(rest, expected_rest, "{phrase}");
+        }
+        // CR 109.2: without the noun the phrase names permanents, not sources;
+        // and an unread tail is never dropped.
+        for phrase in [
+            " from an artifact",
+            " from an artifact, creature, enchantment, or land",
+            " from another legendary source that's",
+            " from an artifact source you control",
+            " from a source",
+        ] {
+            assert!(
+                parse_ability_source_qualifier(phrase).is_err(),
+                "must be refused: {phrase}"
+            );
+        }
+    }
+
+    /// CR 113.7 + CR 115.1: the stack-object grammar puts the qualifier on the
+    /// ability leg, and leaves one it cannot read in the remainder.
+    #[test]
+    fn stack_object_target_carries_source_qualifier() {
+        let (rest, filter) =
+            parse_stack_object_target("activated ability from an artifact source").unwrap();
+        assert_eq!(rest, "");
+        assert_eq!(
+            filter,
+            TargetFilter::StackAbility {
+                controller: None,
+                tag: None,
+                kind: Some(StackAbilityKind::Activated),
+                source: Some(Box::new(TargetFilter::Typed(TypedFilter::new(
+                    TypeFilter::Artifact
+                )))),
+            }
+        );
+        let (rest, _) =
+            parse_stack_object_target("activated ability from an artifact, creature, or land")
+                .unwrap();
+        assert!(parse_ability_source_lead(rest).is_ok(), "{rest}");
     }
 
     #[test]
@@ -2595,6 +2789,7 @@ mod tests {
                 controller: None,
                 tag: None,
                 kind: None,
+                source: None,
             }
         );
     }
@@ -2609,6 +2804,7 @@ mod tests {
                 controller: None,
                 tag: None,
                 kind: Some(crate::types::ability::StackAbilityKind::Activated),
+                source: None,
             }
         );
     }
@@ -2623,6 +2819,7 @@ mod tests {
                 controller: None,
                 tag: None,
                 kind: Some(crate::types::ability::StackAbilityKind::Triggered),
+                source: None,
             }
         );
     }
@@ -2664,6 +2861,7 @@ mod tests {
                         controller: None,
                         tag: None,
                         kind: None,
+                        source: None,
                     },
                 ],
             }
@@ -2675,6 +2873,7 @@ mod tests {
             controller: None,
             tag: None,
             kind: None,
+            source: None,
         }
     }
 
@@ -2848,6 +3047,7 @@ mod tests {
                         controller: None,
                         tag: None,
                         kind: Some(crate::types::ability::StackAbilityKind::Triggered),
+                        source: None,
                     },
                 ],
             }

@@ -4908,7 +4908,14 @@ fn add_stack_abilities(
         if targeting.excludes(entry.id) {
             continue;
         }
-        if stack_ability_matches_filter(state, entry, filter, source_controller, source_id) {
+        if stack_ability_matches_filter(
+            state,
+            entry,
+            filter,
+            source_controller,
+            source_id,
+            target_ctx,
+        ) {
             targets.push(TargetRef::Object(entry.id));
         }
     }
@@ -4969,7 +4976,14 @@ fn stack_entry_matches_filter_with_context(
         | StackEntryKind::TriggeredAbility { .. }
         | StackEntryKind::KeywordAction { .. } => {
             filter_targets_stack_abilities(filter)
-                && stack_ability_matches_filter(state, entry, filter, source_controller, source_id)
+                && stack_ability_matches_filter(
+                    state,
+                    entry,
+                    filter,
+                    source_controller,
+                    source_id,
+                    target_ctx,
+                )
         }
         // CR 112.1 + CR 113.3b: combat damage on the stack is neither a spell
         // nor an ability, so no filter can name it — not as a target and not as
@@ -4988,12 +5002,14 @@ fn stack_ability_matches_filter(
     filter: &TargetFilter,
     source_controller: PlayerId,
     source_id: ObjectId,
+    target_ctx: &super::filter::FilterContext,
 ) -> bool {
     match filter {
         TargetFilter::StackAbility {
             controller,
             tag,
             kind,
+            source,
         } => {
             // CR 113.3b / CR 113.3c: Activated and triggered abilities are
             // objects on the stack. Mana abilities do not reach the stack
@@ -5020,7 +5036,12 @@ fn stack_ability_matches_filter(
                     return false;
                 }
             }
+            // CR 113.7 + CR 601.2c: "from an artifact source" is answered by the
+            // authority shared with the CR 608.2b recheck.
             stack_entry_controller_matches(entry, controller.as_ref(), source_controller)
+                && source.as_deref().is_none_or(|source| {
+                    super::filter::stack_ability_source_matches(state, entry, source, target_ctx)
+                })
         }
         TargetFilter::Typed(tf) => {
             if !tf.type_filters.is_empty()
@@ -5069,14 +5090,33 @@ fn stack_ability_matches_filter(
             })
         }
         TargetFilter::And { filters } => filters.iter().all(|filter| {
-            stack_ability_matches_filter(state, entry, filter, source_controller, source_id)
+            stack_ability_matches_filter(
+                state,
+                entry,
+                filter,
+                source_controller,
+                source_id,
+                target_ctx,
+            )
         }),
         TargetFilter::Or { filters } => filters.iter().any(|filter| {
-            stack_ability_matches_filter(state, entry, filter, source_controller, source_id)
+            stack_ability_matches_filter(
+                state,
+                entry,
+                filter,
+                source_controller,
+                source_id,
+                target_ctx,
+            )
         }),
-        TargetFilter::Not { filter } => {
-            !stack_ability_matches_filter(state, entry, filter, source_controller, source_id)
-        }
+        TargetFilter::Not { filter } => !stack_ability_matches_filter(
+            state,
+            entry,
+            filter,
+            source_controller,
+            source_id,
+            target_ctx,
+        ),
         TargetFilter::Any => true,
         _ => false,
     }
@@ -6534,20 +6574,30 @@ mod tests {
         };
 
         let state = GameState::new_two_player(42);
+        let ctx =
+            crate::game::filter::FilterContext::from_source_with_controller(ObjectId(0), other);
         let filter = |id: PlayerId| TargetFilter::StackAbility {
             controller: Some(ControllerRef::SpecificPlayer { id }),
             tag: None,
             kind: None,
+            source: None,
         };
 
         // The snapshot naming this entry's controller matches...
         assert!(
-            stack_ability_matches_filter(&state, &entry, &filter(controller), other, ObjectId(0)),
+            stack_ability_matches_filter(
+                &state,
+                &entry,
+                &filter(controller),
+                other,
+                ObjectId(0),
+                &ctx
+            ),
             "a snapshot naming the entry's controller matches"
         );
         // ...and one naming anybody else does not.
         assert!(
-            !stack_ability_matches_filter(&state, &entry, &filter(other), other, ObjectId(0)),
+            !stack_ability_matches_filter(&state, &entry, &filter(other), other, ObjectId(0), &ctx),
             "a snapshot naming a different player does not match"
         );
         // Reach guard: the pre-existing scopes are unaffected. The entry is
@@ -6561,9 +6611,11 @@ mod tests {
                     controller: Some(ControllerRef::Opponent),
                     tag: None,
                     kind: None,
+                    source: None,
                 },
                 other,
                 ObjectId(0),
+                &ctx,
             ),
             "the Opponent scope still matches"
         );
@@ -8734,6 +8786,7 @@ mod tests {
             controller: None,
             tag: None,
             kind: None,
+            source: None,
         }
     }
 

@@ -10837,6 +10837,7 @@ fn teferis_response_destroy_rider_absorbed_draw_chains() {
                             controller: None,
                             tag: None,
                             kind: None,
+                            source: None,
                         },
                         qualifier,
                     ],
@@ -15735,6 +15736,7 @@ fn effect_counter_all_abilities_kadena() {
                     controller: Some(ControllerRef::Opponent),
                     tag: None,
                     kind: None,
+                    source: None,
                 },
             }
         ),
@@ -15777,11 +15779,49 @@ fn effect_counter_single_target_ability_preservation() {
                     controller: None,
                     tag: None,
                     kind: None,
+                    source: None,
                 },
                 ..
             }
         ),
         "single-target ability counter must stay Counter {{ StackAbility }}, got {e:?}"
+    );
+}
+
+/// CR 113.7: "from a[n] <quality> source" narrows the countered ability, and a
+/// qualifier the grammar cannot read refuses the clause instead of widening it.
+/// Interdict's "from an artifact, creature, enchantment, or land" names
+/// permanents (CR 109.2), not sources.
+#[test]
+fn effect_counter_source_qualifier_is_read_or_refused() {
+    let e = parse_effect("Counter target activated ability from an artifact source.");
+    assert!(
+        matches!(
+            &e,
+            Effect::Counter {
+                target: TargetFilter::StackAbility {
+                    kind: Some(crate::types::ability::StackAbilityKind::Activated),
+                    source: Some(source),
+                    ..
+                },
+                ..
+            } if **source == TargetFilter::Typed(TypedFilter::new(TypeFilter::Artifact))
+        ),
+        "Rust must restrict the source, got {e:?}"
+    );
+
+    let interdict =
+        "Counter target activated ability from an artifact, creature, enchantment, or land.";
+    let e = parse_effect(interdict);
+    assert!(
+        matches!(e, Effect::Unimplemented { .. }),
+        "Interdict must be refused, got {e:?}"
+    );
+    // Both counter sites refuse it on their own.
+    let lower = interdict.to_lowercase();
+    assert!(
+        super::imperative::parse_counter_ast(interdict, &lower, &mut ParseContext::default())
+            .is_none()
     );
 }
 
@@ -18336,6 +18376,7 @@ fn effect_copy_target_controlled_activated_or_triggered_ability_x_times() {
             controller: Some(ControllerRef::You),
             tag: None,
             kind: None,
+            source: None,
         }
     ));
 }
@@ -19070,6 +19111,7 @@ fn controlled_ability_population() -> TargetFilter {
         controller: Some(ControllerRef::You),
         tag: None,
         kind: None,
+        source: None,
     }
 }
 
@@ -43459,6 +43501,7 @@ fn change_targets_spell_or_ability_with_single_target() {
                             controller: None,
                             tag: None,
                             kind: None,
+                            source: None,
                         },
                         single(),
                     ],
@@ -43496,6 +43539,7 @@ fn change_targets_spell_or_ability_that_targets_only_self() {
                             controller: None,
                             tag: None,
                             kind: None,
+                            source: None,
                         },
                         only_self(),
                     ],
@@ -43529,6 +43573,7 @@ fn choose_new_targets_spell_or_ability_deflecting_swat() {
             controller: None,
             tag: None,
             kind: None,
+            source: None,
         }
     ));
 }

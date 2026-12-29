@@ -12607,7 +12607,7 @@ fn parse_color_relative_clause_suffix(
     Some((vec![prop], consumed))
 }
 
-fn parse_relative_clause_intro(trimmed: &str) -> Option<(&str, usize, bool)> {
+pub(crate) fn parse_relative_clause_intro(trimmed: &str) -> Option<(&str, usize, bool)> {
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("that aren't ").parse(trimmed) {
         Some((rest, "that aren't ".len(), true))
     } else if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("that isn't ").parse(trimmed) {

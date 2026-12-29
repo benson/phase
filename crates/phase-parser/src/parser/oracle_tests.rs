@@ -20021,6 +20021,7 @@ fn gogo_copy_ability_targets_controlled_stack_ability_and_strips_annotations() {
             controller: Some(ControllerRef::You),
             tag: None,
             kind: None,
+            source: None,
         }
     ));
     assert!(

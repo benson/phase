@@ -9771,6 +9771,11 @@ pub enum TargetFilter {
         tag: Option<AbilityTag>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<StackAbilityKind>,
+        /// CR 113.7 + CR 113.7a: quality the ability's source must have ("from an
+        /// artifact source"); judged with last known information once the source
+        /// is gone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<Box<TargetFilter>>,
     },
     /// Matches spells on the stack (not activated/triggered abilities).
     /// CR 115.1a: Used by "becomes the target of a spell" triggers to filter source type.
@@ -10461,6 +10466,8 @@ pub fn filter_contains(filter: &TargetFilter, leaf: &dyn Fn(&TargetFilter) -> bo
         // rechecks, so it is a real nested filter. The `None` case ("a source of
         // your choice", unqualified) is a leaf.
         TargetFilter::ChosenDamageSource { filter } => filter.as_deref().is_some_and(recurse),
+        // CR 113.7: the quality the ability's source must have is a nested filter.
+        TargetFilter::StackAbility { source, .. } => source.as_deref().is_some_and(recurse),
         // `Typed` is NOT a leaf: six of its `FilterProp`s box a `TargetFilter`
         // (`CanEnchant`, `DifferentNameFrom`, `DistinctFrom`, `SharesQuality`,
         // `Targets`, `TargetsOnly`), `Not`/`AnyOf` recurse through more props, and
@@ -10481,7 +10488,6 @@ pub fn filter_contains(filter: &TargetFilter, leaf: &dyn Fn(&TargetFilter) -> bo
         | TargetFilter::SelfRef
         | TargetFilter::GrantingObject { .. }
         | TargetFilter::SourceOrPaired
-        | TargetFilter::StackAbility { .. }
         | TargetFilter::StackSpell
         | TargetFilter::SpecificObject { .. }
         | TargetFilter::SpecificPlayer { .. }
@@ -10779,7 +10785,8 @@ pub fn filter_grammar_any(
             filter_grammar_any(filter, visit)
         }
         TargetFilter::PlayerMatching { player } => player_filter_grammar_any(player, visit),
-        TargetFilter::ChosenDamageSource { filter } => filter
+        TargetFilter::ChosenDamageSource { filter }
+        | TargetFilter::StackAbility { source: filter, .. } => filter
             .as_deref()
             .is_some_and(|inner| filter_grammar_any(inner, visit)),
         TargetFilter::Typed(typed) => typed
@@ -10796,7 +10803,6 @@ pub fn filter_grammar_any(
         | TargetFilter::SelfRef
         | TargetFilter::GrantingObject { .. }
         | TargetFilter::SourceOrPaired
-        | TargetFilter::StackAbility { .. }
         | TargetFilter::StackSpell
         | TargetFilter::SpecificObject { .. }
         | TargetFilter::SpecificPlayer { .. }
@@ -11350,7 +11356,8 @@ pub fn rewrite_filter_props<C>(
             object_information_available,
             slot_context,
         ),
-        TargetFilter::ChosenDamageSource { filter } => {
+        TargetFilter::ChosenDamageSource { filter }
+        | TargetFilter::StackAbility { source: filter, .. } => {
             filter.as_deref_mut().into_iter().for_each(|inner| {
                 rewrite_filter_props(
                     inner,
@@ -11384,7 +11391,6 @@ pub fn rewrite_filter_props<C>(
         | TargetFilter::SelfRef
         | TargetFilter::GrantingObject { .. }
         | TargetFilter::SourceOrPaired
-        | TargetFilter::StackAbility { .. }
         | TargetFilter::StackSpell
         | TargetFilter::SpecificObject { .. }
         | TargetFilter::SpecificPlayer { .. }
@@ -14266,7 +14272,8 @@ fn target_filter_has_unsupported_selected_ref(filter: &TargetFilter, nested: boo
         TargetFilter::TrackedSetFiltered { filter, .. } => {
             target_filter_has_unsupported_selected_ref(filter, nested)
         }
-        TargetFilter::ChosenDamageSource { filter } => filter
+        TargetFilter::ChosenDamageSource { filter }
+        | TargetFilter::StackAbility { source: filter, .. } => filter
             .as_deref()
             .is_some_and(|member| target_filter_has_unsupported_selected_ref(member, true)),
         TargetFilter::PlayerMatching { player } => {
@@ -14284,7 +14291,6 @@ fn target_filter_has_unsupported_selected_ref(filter: &TargetFilter, nested: boo
         | TargetFilter::SelfRef
         | TargetFilter::GrantingObject { .. }
         | TargetFilter::SourceOrPaired
-        | TargetFilter::StackAbility { .. }
         | TargetFilter::StackSpell
         | TargetFilter::SpecificObject { .. }
         | TargetFilter::SpecificPlayer { .. }
@@ -32928,6 +32934,9 @@ pub fn filter_recipient_read(filter: &TargetFilter) -> RecipientRead {
         // The selected source's filter lives in game state and preserves the
         // recipient on recheck. Its unseen contents require a conservative grade.
         TargetFilter::ChosenDamageSource { .. } => RecipientRead::Characteristics,
+        TargetFilter::StackAbility { source, .. } => source
+            .as_deref()
+            .map_or(RecipientRead::Unread, filter_recipient_read),
         TargetFilter::None
         | TargetFilter::Any
         | TargetFilter::Player
@@ -32938,7 +32947,6 @@ pub fn filter_recipient_read(filter: &TargetFilter) -> RecipientRead {
         | TargetFilter::SelfRef
         | TargetFilter::GrantingObject { .. }
         | TargetFilter::SourceOrPaired
-        | TargetFilter::StackAbility { .. }
         | TargetFilter::StackSpell
         | TargetFilter::SpecificObject { .. }
         | TargetFilter::SpecificPlayer { .. }
@@ -35045,7 +35053,8 @@ impl TargetFilter {
             TargetFilter::Not { filter } => filter.references_tracked_set(),
             // The narrowing sub-filter constrains which object matches, so a
             // tracked-set restriction inside it restricts this filter too.
-            TargetFilter::ChosenDamageSource { filter, .. } => filter
+            TargetFilter::ChosenDamageSource { filter }
+            | TargetFilter::StackAbility { source: filter, .. } => filter
                 .as_deref()
                 .is_some_and(TargetFilter::references_tracked_set),
             // Player-axis population: players satisfying a player predicate —
@@ -35066,7 +35075,6 @@ impl TargetFilter {
             | TargetFilter::SelfRef
             | TargetFilter::GrantingObject { .. }
             | TargetFilter::SourceOrPaired
-            | TargetFilter::StackAbility { .. }
             | TargetFilter::StackSpell
             | TargetFilter::SpecificObject { .. }
             | TargetFilter::SpecificPlayer { .. }
@@ -53171,6 +53179,7 @@ mod tests {
                     controller: None,
                     tag: None,
                     kind: None,
+                    source: None,
                 },
             ],
         };
@@ -56784,12 +56793,65 @@ mod tests {
                 controller: None,
                 tag: None,
                 kind: None,
+                source: None,
             }
         );
         assert_eq!(
             serde_json::to_string(&filter).unwrap(),
             r#"{"type":"StackAbility"}"#
         );
+    }
+
+    /// CR 113.7: the source quality round-trips, and the filter walkers see it
+    /// as a nested filter.
+    #[test]
+    fn stack_ability_filter_carries_its_source_quality() {
+        let with_source = |source: TargetFilter| TargetFilter::StackAbility {
+            controller: None,
+            tag: None,
+            kind: Some(StackAbilityKind::Activated),
+            source: Some(Box::new(source)),
+        };
+        let artifact = with_source(TargetFilter::Typed(TypedFilter::new(TypeFilter::Artifact)));
+        let json = serde_json::to_string(&artifact).unwrap();
+        assert_eq!(
+            serde_json::from_str::<TargetFilter>(&json).unwrap(),
+            artifact
+        );
+        assert!(filter_contains(&artifact, &|inner| matches!(
+            inner,
+            TargetFilter::Typed(_)
+        )));
+        assert!(!artifact.references_tracked_set());
+        assert!(with_source(TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        })
+        .references_tracked_set());
+
+        let mut commander = with_source(TargetFilter::Typed(
+            TypedFilter::default().properties(vec![FilterProp::IsCommander]),
+        ));
+        assert!(filter_grammar_any(&commander, &|node| matches!(
+            node,
+            FilterGrammarNode::Prop(FilterProp::IsCommander)
+        )));
+        let mut complete = true;
+        rewrite_filter_props::<()>(
+            &mut commander,
+            &mut |_, _, _| {},
+            &mut |prop| *prop = FilterProp::Another,
+            &mut |_| {},
+            &mut complete,
+            true,
+            None,
+        );
+        assert_eq!(
+            commander,
+            with_source(TargetFilter::Typed(
+                TypedFilter::default().properties(vec![FilterProp::Another])
+            ))
+        );
+        assert_eq!(filter_recipient_read(&artifact), RecipientRead::Unread);
     }
 
     #[test]
@@ -56802,6 +56864,7 @@ mod tests {
                 controller: Some(ControllerRef::You),
                 tag: None,
                 kind: None,
+                source: None,
             }
         );
         assert_eq!(
@@ -56885,6 +56948,7 @@ mod tests {
                 controller: None,
                 tag: None,
                 kind: None,
+                source: None,
             }
             .extract_in_zone(),
             Some(Zone::Stack)
@@ -57181,6 +57245,7 @@ mod tests {
                 controller: Some(ControllerRef::Opponent),
                 tag: None,
                 kind: None,
+                source: None,
             }
             .controller_scope(),
             None

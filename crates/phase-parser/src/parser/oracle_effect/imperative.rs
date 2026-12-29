@@ -9732,6 +9732,7 @@ fn parse_copy_all_controlled_stack_entries(input: &str) -> OracleResult<'_, Targ
                 controller: Some(ControllerRef::You),
                 tag: None,
                 kind: None,
+                source: None,
             },
             preceded(opt(tag("other ")), tag("activated and triggered abilities")),
         ),
@@ -9933,6 +9934,10 @@ pub(super) fn parse_utility_imperative_ast(
                     if let Ok((rem_lower, stack_target)) =
                         crate::parser::oracle_nom::target::parse_stack_object_target(stack_phrase)
                     {
+                        // CR 113.7: never widen past an unread source qualifier.
+                        if nom_target::parse_ability_source_lead(rem_lower).is_ok() {
+                            return None;
+                        }
                         let rem = &rest[rest.len() - rem_lower.len()..];
                         (stack_target, rem)
                     } else {
@@ -10411,41 +10416,55 @@ pub(super) fn parse_utility_imperative_ast(
 /// product:
 ///   1. ability kind → delegated to `nom_target::parse_ability_kind`, the
 ///      single authority shared with the counter and cost-condition paths;
-///   2. controller qualifier → the local "you control" tag.
+///   2. controller qualifier → the local "you control" tag;
+///   3. source qualifier (CR 113.7) → delegated to
+///      `nom_target::parse_ability_source_qualifier`.
 ///
 /// CONTRACT (preserved): returns `None` for any qualifier that is neither
 /// "you control" nor end-of-phrase, so a phrase this combinator cannot fully
 /// model (e.g. "you don't control", or a spell+ability disjunction such as
 /// Return the Favor's) falls through to `parse_stack_object_target` rather than
-/// silently widening to an unscoped `StackAbility`. Source restrictions
-/// ("… from an artifact source") remain in the returned remainder,
-/// byte-identical to pre-delegation behavior.
+/// silently widening to an unscoped `StackAbility`. A source restriction it
+/// cannot read is refused the same way.
 fn parse_copy_stack_ability_target(input: &str) -> Option<(TargetFilter, &str)> {
     let (input, _) = opt(tag::<_, _, OracleError<'_>>("target "))
         .parse(input)
         .ok()?;
     let (input, kind) = nom_target::parse_ability_kind(input).ok()?;
-    let (input, _) = nom::character::complete::multispace0::<_, OracleError<'_>>(input).ok()?;
-    if let Ok((rem, _)) = tag::<_, _, OracleError<'_>>("you control").parse(input) {
-        return Some((
-            TargetFilter::StackAbility {
-                controller: Some(ControllerRef::You),
-                tag: None,
-                kind,
-            },
-            rem,
-        ));
+    let (input, controller) = opt(value(
+        ControllerRef::You,
+        preceded(
+            nom::character::complete::multispace0::<_, OracleError<'_>>,
+            tag("you control"),
+        ),
+    ))
+    .parse(input)
+    .ok()?;
+    let (input, source) = opt(nom_target::parse_ability_source_qualifier)
+        .parse(input)
+        .ok()?;
+    if nom_target::parse_ability_source_lead(input).is_ok() {
+        return None;
     }
-    if input.is_empty()
+    let input = if controller.is_some() {
+        input
+    } else {
+        nom::character::complete::multispace0::<_, OracleError<'_>>(input)
+            .ok()?
+            .0
+    };
+    if controller.is_some()
+        || input.is_empty()
         || all_consuming(tag::<_, _, OracleError<'_>>("."))
             .parse(input)
             .is_ok()
     {
         return Some((
             TargetFilter::StackAbility {
-                controller: None,
+                controller,
                 tag: None,
                 kind,
+                source: source.map(Box::new),
             },
             input,
         ));
@@ -10482,6 +10501,7 @@ pub(super) fn stack_ability_filter_from_text(input: &str) -> TargetFilter {
         controller,
         tag: None,
         kind: None,
+        source: None,
     }
 }
 
@@ -15953,9 +15973,12 @@ pub(super) fn parse_counter_ast(
         .parse(rest)
         .map(|(after, _)| after)
         .unwrap_or(rest);
-    let stack_target = crate::parser::oracle_nom::target::parse_stack_object_target(stack_phrase)
-        .ok()
-        .map(|(_, target)| target);
+    let stack_target = match nom_target::parse_stack_object_target(stack_phrase) {
+        // CR 113.7: never widen past an unread source qualifier (Interdict).
+        Ok((rem, _)) if nom_target::parse_ability_source_lead(rem).is_ok() => return None,
+        Ok((_, target)) => Some(target),
+        Err(_) => None,
+    };
     // Single-target mode prefers the grammar so a qualifier after "activated
     // or triggered ability" is kept (Nimble Obstructionist).
     let target = if abilities_match && (mass_consumed || stack_target.is_none()) {
@@ -24805,6 +24828,7 @@ mod tests {
                     controller: None,
                     tag: None,
                     kind: None,
+                    source: None,
                 }
             )),
             "missing the activated/triggered ability disjunct: {target:?}"
@@ -24852,6 +24876,7 @@ mod tests {
                     controller: None,
                     tag: None,
                     kind: Some(crate::types::ability::StackAbilityKind::Triggered),
+                    source: None,
                 }
             )),
             "missing the triggered-ability disjunct: {target:?}"
@@ -24905,6 +24930,7 @@ mod tests {
                     controller: None,
                     tag: None,
                     kind: None,
+                    source: None,
                 }
             )),
             "missing the activated/triggered ability disjunct: {target:?}"
@@ -33611,6 +33637,7 @@ mod tests {
                 controller: Some(ControllerRef::You),
                 tag: None,
                 kind: None,
+                source: None,
             }
         );
 
@@ -33627,6 +33654,7 @@ mod tests {
                 controller: Some(ControllerRef::You),
                 tag: None,
                 kind: Some(StackAbilityKind::Triggered),
+                source: None,
             }
         );
 
@@ -33639,6 +33667,7 @@ mod tests {
                 controller: None,
                 tag: None,
                 kind: Some(StackAbilityKind::Triggered),
+                source: None,
             }
         );
 
@@ -33666,6 +33695,7 @@ mod tests {
                 controller: Some(ControllerRef::You),
                 tag: None,
                 kind: Some(StackAbilityKind::Activated),
+                source: None,
             }
         );
 
@@ -33679,6 +33709,7 @@ mod tests {
                 controller: Some(ControllerRef::You),
                 tag: None,
                 kind: Some(StackAbilityKind::Triggered),
+                source: None,
             }
         );
     }
@@ -33708,30 +33739,37 @@ mod tests {
                     controller: Some(ControllerRef::You),
                     tag: None,
                     kind: None,
+                    source: None,
                 },
                 "combined spelling names both kinds, so kind must stay None: {phrase}"
             );
         }
     }
 
-    /// The source restriction stays in the remainder, byte-identical to
-    /// pre-delegation behavior — delegating the kind axis must not change which
-    /// bytes the combinator consumes.
+    /// CR 113.7: the source restriction is consumed into `source`; one that
+    /// cannot be read refuses the phrase instead of widening it.
     #[test]
-    fn copy_stack_ability_target_remainder_survives_source_restriction() {
+    fn copy_stack_ability_target_consumes_source_restriction() {
         let (filter, rem) = parse_copy_stack_ability_target(
             "target activated or triggered ability you control from an artifact source",
         )
-        .expect("source-restricted phrase should still parse its prefix");
-        assert_eq!(rem, " from an artifact source");
+        .expect("source-restricted phrase should parse");
+        assert_eq!(rem, "");
         assert_eq!(
             filter,
             TargetFilter::StackAbility {
                 controller: Some(ControllerRef::You),
                 tag: None,
                 kind: None,
+                source: Some(Box::new(TargetFilter::Typed(TypedFilter::new(
+                    TypeFilter::Artifact
+                )))),
             }
         );
+        assert!(parse_copy_stack_ability_target(
+            "target activated or triggered ability you control from an artifact"
+        )
+        .is_none());
     }
 
     /// Return the Favor must NOT be hijacked by the widened copy combinator —

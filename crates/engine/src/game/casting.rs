@@ -44548,9 +44548,16 @@ fn target_filter_reads_chosen_target(filter: &TargetFilter, read: TargetRead) ->
             target_filter_reads_chosen_target(filter, read)
         }
         TargetFilter::PlayerMatching { player } => player_filter_reads_chosen_target(player, read),
-        TargetFilter::StackAbility { controller, .. } => controller
-            .as_ref()
-            .is_some_and(|x| controller_ref_reads_chosen_target(x, read)),
+        TargetFilter::StackAbility {
+            controller, source, ..
+        } => {
+            controller
+                .as_ref()
+                .is_some_and(|x| controller_ref_reads_chosen_target(x, read))
+                || source
+                    .as_deref()
+                    .is_some_and(|x| target_filter_reads_chosen_target(x, read))
+        }
         TargetFilter::ChosenDamageSource { filter } => filter
             .as_deref()
             .is_some_and(|x| target_filter_reads_chosen_target(x, read)),

@@ -848,6 +848,7 @@ fn fmt_target(filter: &TargetFilter) -> String {
             controller,
             tag,
             kind,
+            source,
         } => {
             let kind_word = match kind {
                 None => "ability",
@@ -860,7 +861,10 @@ fn fmt_target(filter: &TargetFilter) -> String {
             let controller_suffix = controller.as_ref().map_or_else(String::new, |controller| {
                 format!(" {}", fmt_controller(controller))
             });
-            format!("{tag_prefix}{kind_word}{controller_suffix} on stack")
+            let source_suffix = source.as_deref().map_or_else(String::new, |source| {
+                format!(" from {} source", fmt_target(source))
+            });
+            format!("{tag_prefix}{kind_word}{controller_suffix}{source_suffix} on stack")
         }
         TargetFilter::StackSpell => "spell on stack".into(),
         TargetFilter::AttachedTo => "attached permanent".into(),
@@ -19686,6 +19690,7 @@ mod tests {
                 controller,
                 tag: None,
                 kind,
+                source: None,
             })
         };
 
@@ -19731,8 +19736,26 @@ mod tests {
                 controller: Some(ControllerRef::TargetPlayer),
                 tag: Some(crate::types::ability::AbilityTag::Backup),
                 kind: Some(StackAbilityKind::Triggered),
+                source: None,
             }),
             "Backup triggered ability target player controls on stack"
+        );
+
+        // CR 113.7: the source quality is a fourth independent axis.
+        let artifact = TargetFilter::Typed(crate::types::ability::TypedFilter::new(
+            crate::types::ability::TypeFilter::Artifact,
+        ));
+        assert_eq!(
+            super::fmt_target(&TargetFilter::StackAbility {
+                controller: Some(ControllerRef::You),
+                tag: None,
+                kind: Some(StackAbilityKind::Activated),
+                source: Some(Box::new(artifact.clone())),
+            }),
+            format!(
+                "activated ability you control from {} source on stack",
+                super::fmt_target(&artifact)
+            )
         );
     }
 

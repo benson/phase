@@ -27046,9 +27046,13 @@ fn try_parse_verb_and_target<'a>(
             .map(|(phrase, _)| phrase)
             .unwrap_or(rest_lower);
         let (parsed_target, rem) = parse_target_with_ctx(rest, ctx);
-        let target = if let Ok((_, stack_target)) =
+        let target = if let Ok((stack_rem, stack_target)) =
             crate::parser::oracle_nom::target::parse_stack_object_target(stack_phrase)
         {
+            // CR 113.7: never widen past an unread source qualifier (Interdict).
+            if crate::parser::oracle_nom::target::parse_ability_source_lead(stack_rem).is_ok() {
+                return None;
+            }
             stack_target
         } else if scan_contains_phrase(rest_lower, "activated or triggered ability") {
             // CR 701.6: "activated or triggered ability" is a special-case target
@@ -69350,6 +69354,7 @@ mod change_targets_stack_object_tests {
                 controller: None,
                 tag: None,
                 kind: Some(StackAbilityKind::Activated),
+                source: None,
             },
             "the ability leg must narrow to Activated (FLIPS to a kindless leg on revert)"
         );
@@ -69484,6 +69489,7 @@ mod change_targets_stack_object_tests {
                 controller: None,
                 tag: None,
                 kind: None,
+                source: None,
             },
             "a combined spelling must widen to both kinds"
         );

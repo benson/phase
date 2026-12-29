@@ -28,9 +28,9 @@ use crate::types::ability::{
     AttachmentKind, AttachmentReferent, AttackerBlockStatus, BlockPairDirection, CardTypeSetSource,
     CastManaSpentMetric, ChoiceValue, ChosenAttribute, ChosenColorBy, ChosenCreatureTypeBy,
     CombatRelation, CombatRelationSubject, ContinuousModification, ControllerRef, CountScope,
-    CrewRelation, FilterGrammarNode, FilterProp, Parity, ParitySource, PlayerFilter, PtStat,
-    PtValueScope, QuantityExpr, QuantityRef, ReplacementDefinition, ResolvedAbility, SharedQuality,
-    SharedQualityRelation, TargetFilter, TargetRef, TypeFilter, TypedFilter,
+    CrewRelation, FilterGrammarNode, FilterProp, KeywordAction, Parity, ParitySource, PlayerFilter,
+    PtStat, PtValueScope, QuantityExpr, QuantityRef, ReplacementDefinition, ResolvedAbility,
+    SharedQuality, SharedQualityRelation, TargetFilter, TargetRef, TypeFilter, TypedFilter,
 };
 use crate::types::card::CardFace;
 use crate::types::card_type::{CoreType, Supertype};
@@ -686,8 +686,14 @@ fn target_filter_characteristic_reads_bound(
         // CR 201.2: compares the live `name` field against the chosen name,
         // which layer 3 writes.
         TargetFilter::HasChosenName => CharacteristicKinds::NAME_TEXT,
-        // CR 613.1b: stack-ability reference scoped by controller.
-        TargetFilter::StackAbility { .. } => CharacteristicKinds::CONTROLLER,
+        // CR 613.1b: stack-ability reference scoped by controller. CR 113.7: a
+        // source quality also reads the source's own characteristics.
+        TargetFilter::StackAbility { source, .. } => source
+            .as_deref()
+            .map_or(CharacteristicKinds::EMPTY, |source| {
+                target_filter_characteristic_reads_at(source, depth)
+            })
+            .union(CharacteristicKinds::CONTROLLER),
         // CR 613.1b + CR 613.1d: parse-layer sugar for "that player and the
         // permanents of this type they control"; lowered before object matching,
         // but classified truthfully.
@@ -3228,17 +3234,20 @@ fn filter_contains_input(
             object_information_available,
             slot_context,
         ),
-        TargetFilter::ChosenDamageSource { filter } => filter.as_deref().is_some_and(|inner| {
-            filter_contains_input(
-                inner,
-                predicate,
-                raw_reference,
-                scalar_filter,
-                population_leaf,
-                object_information_available,
-                slot_context,
-            )
-        }),
+        TargetFilter::ChosenDamageSource { filter }
+        | TargetFilter::StackAbility { source: filter, .. } => {
+            filter.as_deref().is_some_and(|inner| {
+                filter_contains_input(
+                    inner,
+                    predicate,
+                    raw_reference,
+                    scalar_filter,
+                    population_leaf,
+                    object_information_available,
+                    slot_context,
+                )
+            })
+        }
         TargetFilter::Typed(typed) => typed.properties.iter().any(|prop| {
             filter_prop_contains_input(
                 prop,
@@ -3260,7 +3269,6 @@ fn filter_contains_input(
         | TargetFilter::SelfRef
         | TargetFilter::GrantingObject { .. }
         | TargetFilter::SourceOrPaired
-        | TargetFilter::StackAbility { .. }
         | TargetFilter::StackSpell
         | TargetFilter::SpecificObject { .. }
         | TargetFilter::SpecificPlayer { .. }
@@ -5634,6 +5642,7 @@ fn matches_stack_entry_filter(
             controller,
             tag,
             kind,
+            source,
         } => {
             // CR 113.3b / CR 113.3c + CR 115.1: membership in the stack-ability
             // set and the optional `kind` narrowing both come from
@@ -5658,6 +5667,11 @@ fn matches_stack_entry_filter(
                 && tag.as_ref().is_none_or(|tag| {
                     entry.ability().and_then(|a| a.context.ability_tag.as_ref()) == Some(tag)
                 })
+                // CR 113.7 + CR 608.2b: the same source authority as the
+                // announce-time gate in `game::targeting`.
+                && source
+                    .as_deref()
+                    .is_none_or(|source| stack_ability_source_matches(state, entry, source, ctx))
         }
         TargetFilter::Typed(tf) => {
             // CR 205.1: this is a stack-entry-vs-object DISPATCH, not a guard
@@ -5716,6 +5730,157 @@ fn matches_stack_entry_filter(
                 && matches_target_filter(state, stack_obj_id, filter, ctx)
         }
     }
+}
+
+/// CR 113.7 + CR 113.7a: whether the source of a stack ability matches `filter`
+/// ("from an artifact source"). SINGLE AUTHORITY for the `source` axis of
+/// `TargetFilter::StackAbility`: the announce-time gate in `game::targeting`
+/// (CR 601.2c) and the resolution recheck here (CR 608.2b) both call it.
+///
+/// The source is the exact incarnation the ability came from (CR 400.7), read
+/// live or as last recorded. The id comes from the ability or the action's pin,
+/// never from `entry.source_id`, which on a copy may be the copy's own id
+/// (CR 707.10b). `ctx` is the LOOKING ability's context, so "another source"
+/// means a source other than that ability's.
+pub(super) fn stack_ability_source_matches(
+    state: &GameState,
+    entry: &crate::types::game_state::StackEntry,
+    filter: &TargetFilter,
+    ctx: &FilterContext<'_>,
+) -> bool {
+    let (source_id, incarnations, trigger_event) = match &entry.kind {
+        // CR 112.1 + CR 113.3: neither a spell nor combat damage is an ability.
+        StackEntryKind::Spell { .. } | StackEntryKind::CombatDamage { .. } => return false,
+        StackEntryKind::KeywordAction { action } => {
+            // CR 702.6a / CR 702.122a / CR 702.171a / CR 702.184a: the permanent
+            // whose keyword ability was activated.
+            let (KeywordAction::Equip { equipment: pin, .. }
+            | KeywordAction::Crew { source: pin, .. }
+            | KeywordAction::Saddle { source: pin, .. }
+            | KeywordAction::Station { source: pin, .. }) = action;
+            (pin.object_id, [Some(pin.incarnation), None], None)
+        }
+        StackEntryKind::ActivatedAbility { ability, .. } => (
+            ability.source_id,
+            [
+                ability.announced_source_incarnation,
+                ability.source_incarnation,
+            ],
+            None,
+        ),
+        StackEntryKind::TriggeredAbility {
+            ability,
+            trigger_event,
+            ..
+        } => {
+            if let Some(source) = &ability.trigger_source {
+                let pin = source.identity.reference;
+                return match source.source_read(state) {
+                    crate::types::game_state::TriggerSourceRead::ExactLive(object) => {
+                        live_ability_source_matches(state, object, filter, ctx)
+                    }
+                    crate::types::game_state::TriggerSourceRead::Latched(_) => {
+                        let lki = exit_lki_for_incarnation(state, pin.object_id, pin.incarnation)
+                            .unwrap_or(&source.lki);
+                        matches_target_filter_on_lki_snapshot_for_incarnation(
+                            state,
+                            pin.object_id,
+                            lki,
+                            filter,
+                            ctx,
+                            pin.incarnation,
+                        )
+                    }
+                };
+            }
+            (
+                ability.source_id,
+                [
+                    ability.announced_source_incarnation,
+                    ability.source_incarnation,
+                ],
+                trigger_event.as_ref(),
+            )
+        }
+    };
+    let object = state.objects.get(&source_id);
+    // CR 400.7: the announced incarnation answers first, then the one the source
+    // had once costs were paid. A card cycled from hand has a record only under
+    // the second.
+    for incarnation in incarnations.into_iter().flatten() {
+        if let Some(object) = object.filter(|object| object.incarnation == incarnation) {
+            return live_ability_source_matches(state, object, filter, ctx);
+        }
+        if let Some(lki) = exit_lki_for_incarnation(state, source_id, incarnation) {
+            return matches_target_filter_on_lki_snapshot_for_incarnation(
+                state,
+                source_id,
+                lki,
+                filter,
+                ctx,
+                incarnation,
+            );
+        }
+    }
+    // A card that left a hidden zone leaves no record; the same card in its new
+    // zone is the best remaining description of it.
+    if let Some(object) = object {
+        return live_ability_source_matches(state, object, filter, ctx);
+    }
+    // CR 309.4c: a room ability's source is its dungeon card, which the engine
+    // represents by a synthetic id. Any other id with no object is an ability
+    // that has no source, so no quality of a source can match it.
+    dungeon_card_of_room_ability(state, source_id, trigger_event).is_some_and(|dungeon| {
+        matches_target_filter_on_lki_snapshot(state, source_id, &dungeon, filter, ctx)
+    })
+}
+
+/// CR 113.7a + CR 702.26b: match a source that is still the object the ability
+/// came from. A phased-out source is treated as though it does not exist, so its
+/// last known information answers.
+fn live_ability_source_matches(
+    state: &GameState,
+    object: &GameObject,
+    filter: &TargetFilter,
+    ctx: &FilterContext<'_>,
+) -> bool {
+    if object.is_phased_out() {
+        return matches_target_filter_on_lki_snapshot_for_incarnation(
+            state,
+            object.id,
+            &object.snapshot_public_characteristics(),
+            filter,
+            ctx,
+            object.incarnation,
+        );
+    }
+    matches_target_filter(state, object.id, filter, ctx)
+}
+
+/// CR 309.1 + CR 309.4c: the characteristics of the dungeon card whose room
+/// ability uses the synthetic `source_id`: a colorless card with the dungeon card
+/// type and no supertypes or subtypes, owned by the venturing player.
+fn dungeon_card_of_room_ability(
+    state: &GameState,
+    source_id: ObjectId,
+    trigger_event: Option<&crate::types::events::GameEvent>,
+) -> Option<LKISnapshot> {
+    let owner = state
+        .players
+        .iter()
+        .map(|player| player.id)
+        .find(|player| crate::game::dungeon::dungeon_sentinel_id(*player) == source_id)?;
+    let name = match trigger_event {
+        Some(crate::types::events::GameEvent::RoomEntered { dungeon, .. }) => {
+            crate::game::dungeon::get_definition(*dungeon)
+                .name
+                .to_string()
+        }
+        _ => String::new(),
+    };
+    let mut card = GameObject::new(source_id, CardId(0), owner, name, Zone::Command);
+    card.card_types.core_types = vec![CoreType::Dungeon];
+    Some(card.snapshot_public_characteristics())
 }
 
 fn stack_entry_controller_matches(
@@ -15540,6 +15705,13 @@ fn zone_change_record_matches_property(
         // a preparation after triggering but before departure suppresses the
         // ability at resolution.
         FilterProp::Prepared => record.was_prepared,
+        // CR 903.3: being a commander is an attribute of the card, not a
+        // characteristic of the object, so the card answers in whatever zone it
+        // is now. An id with no object was a token or a copy, never a commander.
+        FilterProp::IsCommander => state
+            .objects
+            .get(&record.object_id)
+            .is_some_and(|object| object.is_commander),
         // CR 702.171b + CR 508.1m: saddled is no longer snapshotted onto
         // zone-change records — the "attacks while saddled" attack gate is a
         // declaration-time subject match folded into the trigger's `valid_card`
@@ -15599,13 +15771,8 @@ fn zone_change_record_matches_property(
         // CR 113.1 + CR 113.3: Zone-change records do not snapshot all
         // ability lists, so "no abilities" cannot be proven here.
         | FilterProp::HasNoAbilities
-        // CR 903.3d + CR 903.3: Commander designation is preserved across zones,
-        // but zone-change records do not carry it. Fail closed — zone-change
-        // triggers that need to filter by commander status will require record
-        // plumbing (no current consumer).
-        | FilterProp::IsCommander
-        // CR 205.3m: the zone-change record path carries no commander identity;
-        // fail closed, as `IsCommander` does.
+        // CR 205.3m: the zone-change record path carries no commander creature
+        // types; fail closed.
         | FilterProp::SharesCreatureTypeWithCommander
         // CR 607 (by analogy): the controller's per-player anchor label is a
         // live-game read; a zone-change snapshot does not carry it. Fail closed.
@@ -20565,6 +20732,7 @@ mod tests {
             controller: None,
             tag: None,
             kind: None,
+            source: None,
         };
         assert!(
             matches_stack_target_filter(&state, ability_entry_id, &ability_leg, &ctx),
@@ -20680,6 +20848,7 @@ mod tests {
             controller: None,
             tag: None,
             kind: Some(StackAbilityKind::Triggered),
+            source: None,
         };
         // Positive reach-guard first: the filter is live against the right kind,
         // so the negative below cannot pass because the entry lookup failed.
@@ -20702,6 +20871,7 @@ mod tests {
             controller: None,
             tag: None,
             kind: Some(StackAbilityKind::Activated),
+            source: None,
         };
         assert!(
             matches_stack_target_filter(&state, activated, &activated_filter, &ctx),
@@ -20723,6 +20893,7 @@ mod tests {
             controller: None,
             tag: None,
             kind: None,
+            source: None,
         };
         assert!(matches_stack_target_filter(
             &state, activated, &kindless, &ctx
@@ -20745,6 +20916,7 @@ mod tests {
             controller: None,
             tag: Some(crate::types::ability::AbilityTag::Backup),
             kind: None,
+            source: None,
         };
         assert!(!matches_stack_target_filter(&state, equip, &tagged, &ctx));
     }
@@ -33897,6 +34069,7 @@ mod declared_group_binder_tests {
             controller: Some(declared(G)),
             tag: None,
             kind: None,
+            source: None,
         };
         assert_eq!(bind(&stack), stack, "that reader has no ability context");
     }

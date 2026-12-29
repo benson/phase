@@ -11716,18 +11716,19 @@ fn collect_pending_triggers_with_collection(
                         let become_effect = Effect::BecomeMonarch {
                             target: TargetFilter::Controller,
                         };
-                        let source_context = trigger_source_context_for_latch(state, attacker);
-                        let mut become_ability = ResolvedAbility::new(
+                        // CR 726.2: this triggered ability has no source, so
+                        // the creature that dealt the damage is not it.
+                        let become_ability = ResolvedAbility::new(
                             become_effect,
                             Vec::new(),
-                            *source_id,
+                            ObjectId(0),
                             new_monarch,
                         );
-                        become_ability.set_trigger_source_recursive(source_context);
                         let trig_def = TriggerDefinition::new(TriggerMode::DamageDone)
-                            .description("Monarch steal (CR 726.2)".to_string());
+                            // CR 726.2: the label a viewer sees for this sourceless ability.
+                            .description("The Monarch".to_string());
                         pending.push(PendingTriggerContext::single(PendingTrigger {
-                            source_id: *source_id,
+                            source_id: ObjectId(0),
                             controller: new_monarch,
                             condition: trig_def.condition,
                             ability: Box::new(become_ability),
@@ -11764,18 +11765,19 @@ fn collect_pending_triggers_with_collection(
                     if new_holder != *target_player
                         && initiative_stolen_this_pass.insert(new_holder)
                     {
-                        let source_context = trigger_source_context_for_latch(state, attacker);
-                        let mut take_init = ResolvedAbility::new(
+                        // CR 727.2: this triggered ability has no source, so
+                        // the creature that dealt the damage is not it.
+                        let take_init = ResolvedAbility::new(
                             Effect::TakeTheInitiative,
                             Vec::new(),
-                            *source_id,
+                            ObjectId(0),
                             new_holder,
                         );
-                        take_init.set_trigger_source_recursive(source_context);
                         let trig_def = TriggerDefinition::new(TriggerMode::DamageDone)
-                            .description("Initiative steal (CR 727.2)".to_string());
+                            // CR 727.2: the label a viewer sees for this sourceless ability.
+                            .description("The Initiative".to_string());
                         pending.push(PendingTriggerContext::single(PendingTrigger {
-                            source_id: *source_id,
+                            source_id: ObjectId(0),
                             controller: new_holder,
                             condition: trig_def.condition,
                             ability: Box::new(take_init),
@@ -22796,10 +22798,15 @@ pub(crate) fn filter_binding_diverges(filter: &TargetFilter, reader: BindingRead
             filters.iter().any(|filter| filter_binding_diverges(filter, reader))
         }
         // CR 113.7a: a live stack scan on both legs. The optional `controller`
-        // narrowing is the one re-scopable part, so it recurses.
-        TargetFilter::StackAbility { controller, .. } => controller
-            .as_ref()
-            .is_some_and(|controller| controller_ref_binding_diverges(controller, reader)),
+        // and `source` narrowings are the re-scopable parts, so they recurse.
+        TargetFilter::StackAbility { controller, source, .. } => {
+            controller
+                .as_ref()
+                .is_some_and(|controller| controller_ref_binding_diverges(controller, reader))
+                || source
+                    .as_deref()
+                    .is_some_and(|source| filter_binding_diverges(source, reader))
+        }
         // CR 109.4: a player-identity population whose ONLY re-scopable part is
         // the nested predicate, so it defers to the classifier that owns the
         // `PlayerFilter` axis — the same delegation `StackAbility` makes for its
@@ -47435,6 +47442,7 @@ pub mod tests {
             controller: Some(ControllerRef::Opponent),
             tag: Some(crate::types::ability::AbilityTag::Backup),
             kind: Some(crate::types::ability::StackAbilityKind::Activated),
+            source: None,
         });
         let event = GameEvent::BecomesTarget {
             target: TargetRef::Object(observer),

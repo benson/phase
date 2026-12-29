@@ -6226,7 +6226,8 @@ fn target_filter_reads_player_state(
             filters.iter().any(|filter| target_filter_reads_player_state(filter, dimension))
         }
         TargetFilter::TrackedSetFiltered { filter, .. } => target_filter_reads_player_state(filter, dimension),
-        TargetFilter::ChosenDamageSource { filter } => filter
+        TargetFilter::ChosenDamageSource { filter }
+        | TargetFilter::StackAbility { source: filter, .. } => filter
             .as_deref()
             .is_some_and(|filter| target_filter_reads_player_state(filter, dimension)),
         // CR 102.1 + CR 119 + CR 611.3a: the player-axis crossing. A
@@ -6250,7 +6251,6 @@ fn target_filter_reads_player_state(
         | TargetFilter::SelfRef
         | TargetFilter::GrantingObject { .. }
         | TargetFilter::SourceOrPaired
-        | TargetFilter::StackAbility { .. }
         | TargetFilter::StackSpell
         | TargetFilter::SpecificObject { .. }
         | TargetFilter::SpecificPlayer { .. }
