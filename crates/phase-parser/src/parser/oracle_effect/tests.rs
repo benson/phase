@@ -15823,6 +15823,16 @@ fn effect_counter_source_qualifier_is_read_or_refused() {
         super::imperative::parse_counter_ast(interdict, &lower, &mut ParseContext::default())
             .is_none()
     );
+    assert!(
+        super::try_parse_verb_and_target(interdict, &lower, &mut ParseContext::default()).is_none()
+    );
+    let rust = "Counter target activated ability from an artifact source.";
+    assert!(super::try_parse_verb_and_target(
+        rust,
+        &rust.to_lowercase(),
+        &mut ParseContext::default()
+    )
+    .is_some());
 }
 
 #[test]

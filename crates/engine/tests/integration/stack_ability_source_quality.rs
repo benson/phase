@@ -5,7 +5,7 @@
 //! Every ability here reaches the stack through a public action or its own
 //! trigger event, and every legality claim reads the targets the engine offers
 //! when the looking spell or ability is announced (CR 601.2c). Card texts are
-//! verbatim from MTGJSON.
+//! verbatim from MTGJSON, except that Dissonant Wave omits its reminder text.
 
 use engine::game::combat::AttackTarget;
 use engine::game::dungeon::DungeonId;
@@ -65,6 +65,9 @@ const KAMAHL: &str = "Haste (This creature can attack and {T} as soon as it come
 const KUMANO: &str = "{1}{R}: Kumano deals 1 damage to any target.\nIf a creature dealt damage by Kumano this turn would die, exile it instead.";
 const SEEKER_OF_SKYBREAK: &str = "{T}: Untap target creature.";
 const SAURON: &str = "When you cast this spell, amass Orcs 5, mill five cards, then return a creature card from your graveyard to the battlefield.\nTrample\nWhenever a commander an opponent controls dies, the Ring tempts you.";
+const MIRRORWORKS: &str = "Whenever another nontoken artifact you control enters, you may pay {2}. If you do, create a token that's a copy of that artifact.";
+const MISHRAS_BAUBLE: &str = "{T}, Sacrifice this artifact: Look at the top card of target player's library. Draw a card at the beginning of the next turn's upkeep.";
+const TRANSLUMINANT: &str = "{W}, Sacrifice this creature: Create a 1/1 white Spirit creature token with flying at the beginning of the next end step.";
 const MURDER: &str = "Destroy target creature.";
 
 // ---------------------------------------------------------------------------
@@ -577,6 +580,92 @@ fn a_sacrificed_source_is_judged_by_last_known_information() {
     }
 }
 
+/// V7b. CR 603.7e + CR 113.7a: a delayed ability has the source of the ability
+/// that created it. That source is a token, which ceased to exist a turn ago.
+#[test]
+fn a_delayed_ability_of_a_sacrificed_token_keeps_its_source() {
+    let mut s = main_phase();
+    s.at_phase(Phase::PostCombatMain);
+    let tawnos = tawnos(&mut s, P0);
+    let pyro = pyromancer(&mut s, P0);
+    s.add_artifact_from_oracle(P0, "Mirrorworks", MIRRORWORKS);
+    let bauble = s
+        .add_artifact_to_hand_from_oracle(P0, "Mishra's Bauble", MISHRAS_BAUBLE)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut r = started(s);
+    let bauble_cast = cast_action(&r, bauble);
+    take(&mut r, P0, bauble_cast, None);
+    resolve_top(&mut r);
+    while !matches!(
+        r.state().waiting_for,
+        WaitingFor::OptionalEffectChoice { .. }
+    ) {
+        r.act(GameAction::PassPriority)
+            .expect("resolve Mirrorworks");
+    }
+    r.act(GameAction::DecideOptionalEffect { accept: true })
+        .expect("pay {2}");
+    let token = r
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .find(|id| r.state().objects[id].is_token)
+        .expect("a token Bauble");
+
+    activate(&mut r, P0, token, 0, at(P1));
+    resolve_all(&mut r);
+    assert!(!r.state().objects.contains_key(&token), "the token is gone");
+    r.advance_to_upkeep();
+    assert_eq!(r.state().phase, Phase::Upkeep);
+    assert_eq!(r.state().stack.len(), 1, "the delayed draw");
+    let draw = r.state().stack.back().expect("delayed draw").id;
+    fill_mana(&mut r);
+    activate(&mut r, P0, pyro, 0, at(P1));
+
+    assert_eq!(offered(&r, P0, copy_action(&r, tawnos)), [draw]);
+}
+
+/// V7c. CR 603.7e + CR 113.7a: the same for a card. In the graveyard it is no
+/// artifact, and the step in which it was sacrificed is over.
+#[test]
+fn a_delayed_ability_of_a_sacrificed_card_keeps_its_source() {
+    for artifact in [true, false] {
+        let mut s = main_phase();
+        s.at_phase(Phase::PostCombatMain);
+        let tawnos = tawnos(&mut s, P0);
+        let echo = echo(&mut s, P0);
+        let transmuter = transmuter(&mut s, P0);
+        let rod = rod(&mut s, P0);
+        let transluminant = creature(&mut s, P0, "Transluminant", TRANSLUMINANT).id();
+        let mut r = started(s);
+        if artifact {
+            activate(&mut r, P0, transmuter, 0, on(transluminant));
+            resolve_top(&mut r);
+        }
+        assert_eq!(has_type(&r, transluminant, CoreType::Artifact), artifact);
+        activate(&mut r, P0, transluminant, 0, None);
+        resolve_all(&mut r);
+        r.advance_to_end_step();
+        assert_eq!(r.state().phase, Phase::End);
+        assert_eq!(r.state().objects[&transluminant].zone, Zone::Graveyard);
+        assert!(!has_type(&r, transluminant, CoreType::Artifact));
+        assert_eq!(r.state().stack.len(), 1, "the delayed token creation");
+        let delayed = r.state().stack.back().expect("delayed ability").id;
+        fill_mana(&mut r);
+        let rod_ability = activate(&mut r, P0, rod, 0, at(P1));
+
+        let expected = if artifact {
+            sorted([delayed, rod_ability])
+        } else {
+            vec![rod_ability]
+        };
+        assert_eq!(offered(&r, P0, copy_action(&r, tawnos)), expected);
+        assert_eq!(offered(&r, P0, copy_action(&r, echo)), [delayed]);
+    }
+}
+
 /// V8. CR 400.7: a permanent that was exiled and returned is a new object, so its
 /// types say nothing about the source of the old object's ability.
 #[test]
@@ -864,6 +953,7 @@ fn a_room_ability_comes_from_its_dungeon_card() {
         .with_mana_cost(ManaCost::zero())
         .id();
     let wave = instant(&mut s, P1, "Dissonant Wave", DISSONANT_WAVE);
+    let rod = rod(&mut s, P0);
     let mut r = started(s);
     let dungeoneer_cast = cast_action(&r, dungeoneer);
     take(&mut r, P0, dungeoneer_cast, None);
@@ -880,9 +970,11 @@ fn a_room_ability_comes_from_its_dungeon_card() {
 
     assert_eq!(offered(&r, P0, copy_action(&r, archaic)), [room]);
     assert_eq!(offered(&r, P1, cast_action(&r, wave)), [room]);
+    let mut with_rod = GameRunner::from_state(r.state().clone());
+    let rod_ability = activate(&mut with_rod, P0, rod, 0, at(P1));
     assert_eq!(
-        offered(&r, P0, copy_action(&r, tawnos)),
-        Vec::<ObjectId>::new()
+        offered(&with_rod, P0, copy_action(&with_rod, tawnos)),
+        [rod_ability]
     );
 
     let mut copied = GameRunner::from_state(r.state().clone());

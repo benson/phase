@@ -18,12 +18,9 @@ use crate::types::zones::Zone;
 /// by `ability` carries. Its source is the creating ability's source, so it is
 /// that ability's own capture — the exact incarnation that triggered, whose
 /// history and last known information answer source-relative questions
-/// ("creatures it blocked this turn", CR 113.7a). Spell and activated-ability
-/// sources carry no trigger provenance, so the storage object's incarnation is
-/// captured here rather than later rebinding the stored `ObjectId` — except an
-/// activated ability announced before a blink names its announced incarnation
-/// (CR 603.7c), so the epoch guards compare against the creator, not a
-/// successor that entered since.
+/// ("creatures it blocked this turn", CR 113.7a). A spell or activated ability
+/// carries no trigger provenance, so [`untriggered_source_context`] captures its
+/// source here rather than later rebinding the stored `ObjectId`.
 ///
 /// When the source changed zones before the delayed ability is created, the
 /// binding follows it only if the creating ability can find the new object it
@@ -38,18 +35,10 @@ pub(crate) fn delayed_source_context(
     ability: &ResolvedAbility,
     delayed_source_id: ObjectId,
 ) -> Option<TriggerSourceContext> {
-    let mut source_context = ability.trigger_source.clone().or_else(|| {
-        let source = state.objects.get(&ability.source_id)?;
-        let mut context = crate::game::triggers::trigger_source_context_for_latch(state, source);
-        // CR 603.7c: an activated ability's delayed child names the announced
-        // source incarnation, not whatever the storage id holds now. A blink
-        // between announcement and resolution leaves a successor that is a new
-        // object (CR 400.7); the epoch guards compare against this capture.
-        if let Some(announced) = ability.announced_source_incarnation {
-            context.identity.reference.incarnation = announced;
-        }
-        Some(context)
-    })?;
+    let mut source_context = ability
+        .trigger_source
+        .clone()
+        .or_else(|| untriggered_source_context(state, ability))?;
     // The successor verdict is about `ability.source_id`, so it may only move a
     // capture of that same object: a forwarded `CreateBoon` child can carry a
     // rebound `source_id` while its delayed source stays the trigger source.
@@ -63,6 +52,51 @@ pub(crate) fn delayed_source_context(
         }
     }
     Some(source_context)
+}
+
+/// CR 113.7a + CR 400.7 + CR 603.7e: the source context of a creating ability
+/// that carries no trigger provenance. The announced incarnation answers first,
+/// then the one the source had once costs were paid, the order
+/// `filter::stack_ability_source_matches` reads. An incarnation that has left is
+/// captured from its own departure: a token sacrificed as a cost has ceased to
+/// exist (CR 704.5d), and a card in its new zone is a new object.
+fn untriggered_source_context(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Option<TriggerSourceContext> {
+    let live = state.objects.get(&ability.source_id);
+    let latch = |object| crate::game::triggers::trigger_source_context_for_latch(state, object);
+    let incarnations = [
+        ability.announced_source_incarnation,
+        ability.source_incarnation,
+    ];
+    for incarnation in incarnations.into_iter().flatten() {
+        if let Some(object) = live.filter(|object| object.incarnation == incarnation) {
+            return Some(latch(object));
+        }
+        let pin = ObjectIncarnationRef::of(ability.source_id, incarnation);
+        let Some(lki) =
+            crate::game::filter::exit_lki_for_incarnation(state, pin.object_id, pin.incarnation)
+        else {
+            continue;
+        };
+        let mut context = state
+            .incarnation_departure_record(pin)
+            .and_then(|record| record.trigger_source_context())
+            .cloned()
+            .or_else(|| live.map(latch))?;
+        context.identity.reference = pin;
+        // CR 608.2h: the exit record is dropped at the next step change, so the
+        // delayed ability keeps its own copy.
+        context.lki = lki.clone();
+        return Some(context);
+    }
+    // A spell, or a source whose departure left no record.
+    let mut context = latch(live?);
+    if let Some(announced) = ability.announced_source_incarnation {
+        context.identity.reference.incarnation = announced;
+    }
+    Some(context)
 }
 
 /// CR 608.2c + CR 603.7c: Does this delayed payload's HEAD name the tracked set

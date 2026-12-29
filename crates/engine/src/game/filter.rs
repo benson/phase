@@ -5775,6 +5775,25 @@ pub(super) fn stack_ability_source_matches(
         } => {
             if let Some(source) = &ability.trigger_source {
                 let pin = source.identity.reference;
+                // CR 603.7e + CR 113.7a: a delayed ability's identity may follow its
+                // source to the card it became (`delayed_source_context`), so that
+                // "this card" finds it. That card is not the source, which is judged
+                // as it was captured when the delayed ability was created.
+                if source.identity.expected_zone != Zone::Battlefield
+                    && state
+                        .stack_trigger_firings
+                        .get(&entry.id)
+                        .is_some_and(|firing| firing.is_delayed())
+                {
+                    return matches_target_filter_on_lki_snapshot_for_incarnation(
+                        state,
+                        pin.object_id,
+                        &source.lki,
+                        filter,
+                        ctx,
+                        pin.incarnation,
+                    );
+                }
                 return match source.source_read(state) {
                     crate::types::game_state::TriggerSourceRead::ExactLive(object) => {
                         live_ability_source_matches(state, object, filter, ctx)
