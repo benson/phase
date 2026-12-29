@@ -36,6 +36,7 @@
 //!   (CR 603.7d) over the exact token IDs created here, rather than Myriad's
 //!   end-of-combat exile.
 
+use crate::game::effects::delayed_trigger;
 use crate::game::players;
 use crate::types::ability::{
     DelayedTriggerCondition, DelayedTriggerKind, Duration, Effect, EffectError, EffectKind,
@@ -107,7 +108,7 @@ pub fn resolve(
     // choice is involved — the `Effect::Sacrifice` resolver sacrifices each
     // targeted permanent directly).
     if !created.is_empty() {
-        let sacrifice = ResolvedAbility::new(
+        let mut sacrifice = ResolvedAbility::new(
             Effect::Sacrifice {
                 target: TargetFilter::Any,
                 count: QuantityExpr::Fixed {
@@ -119,6 +120,11 @@ pub fn resolve(
             created.iter().copied().map(TargetRef::Object).collect(),
             ability.source_id,
             ability.controller,
+        );
+        // CR 603.7e: its source is the source of the encore ability.
+        delayed_trigger::set_delayed_source(
+            &mut sacrifice,
+            delayed_trigger::delayed_source_context(state, ability, ability.source_id),
         );
         crate::game::triggers::install_delayed_trigger(
             state,

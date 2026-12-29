@@ -7139,6 +7139,9 @@ fn redact_paused_ability_payment(
     }
     for epic in &mut state.epic_effects {
         redact_ability_payment(&mut epic.spell, hidden_ids);
+        if let Some(source) = epic.source.as_deref_mut() {
+            redact_source_context(source, hidden_ids);
+        }
     }
     // CR 615.5 + CR 400.2: the arena keeps every rider for the rest of the game, including
     // riders whose shield ended and riders whose host this projection hid (`hide_card` ran
@@ -11105,6 +11108,7 @@ mod tests {
                     state.epic_effects = vec![EpicEffect {
                         controller: owner,
                         prototype_id: paid,
+                        source: None,
                         spell: effect(),
                     }];
                 }),

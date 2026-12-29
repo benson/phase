@@ -52,14 +52,108 @@ pub(crate) fn delayed_source_context(
         && ability.finds_source_successor(state)
     {
         if let Some(obj) = state.objects.get(&delayed_source_id) {
-            let source = source_context.ability_source_ref();
-            source_context.identity.expected_zone = obj.zone;
-            source_context.identity.reference.incarnation = obj.incarnation;
-            source_context.followed_from =
-                (source != source_context.identity.reference).then_some(source);
+            follow_source(
+                &mut source_context,
+                ObjectIncarnationRef::from_object(obj),
+                obj.zone,
+            );
         }
     }
     Some(source_context)
+}
+
+/// CR 400.7 + CR 113.7: move the binding of "this card" or "this permanent" on
+/// to `found`, the object the source became, and keep naming the source.
+fn follow_source(context: &mut TriggerSourceContext, found: ObjectIncarnationRef, zone: Zone) {
+    let source = context.ability_source_ref();
+    context.identity.expected_zone = zone;
+    context.identity.reference = found;
+    context.followed_from = (source != found).then_some(source);
+}
+
+/// CR 603.7d + CR 603.7e: give a delayed ability its source. The context setter
+/// stamps the source's controller; a delayed ability keeps the controller its
+/// creator gave it.
+pub(crate) fn set_delayed_source(
+    delayed: &mut ResolvedAbility,
+    source: Option<TriggerSourceContext>,
+) {
+    let Some(source) = source else {
+        return;
+    };
+    let controller = delayed.controller;
+    delayed.set_trigger_source_recursive(source);
+    delayed.set_ability_controller_recursive(controller);
+}
+
+/// CR 603.7g + CR 400.7: the source context of a delayed ability that a static
+/// ability of a permanent spell created (dash, blitz, warp). That static ability
+/// functions on the stack, so the spell is the source; the permanent it became
+/// is a new object, which the delayed ability finds.
+pub(crate) fn permanent_spell_source_context(
+    state: &GameState,
+    permanent: ObjectId,
+) -> Option<TriggerSourceContext> {
+    let permanent = state.objects.get(&permanent)?;
+    let found = ObjectIncarnationRef::from_object(permanent);
+    let spell = state
+        .zone_changes_this_turn
+        .iter()
+        .rev()
+        .find(|record| {
+            record.from_zone == Some(Zone::Stack)
+                && record.recorded_zone_change_successor() == Some(found)
+        })
+        .and_then(|record| record.trigger_source_context())
+        .and_then(|spell| exact_source_context(state, spell.identity.reference));
+    let mut context = spell.unwrap_or_else(|| {
+        crate::game::triggers::trigger_source_context_for_latch(state, permanent)
+    });
+    follow_source(&mut context, found, permanent.zone);
+    Some(context)
+}
+
+/// CR 603.7f + CR 702.88a + CR 400.7: the source context of a rebound ability.
+/// The resolving spell is its source, and it finds the card that spell becomes
+/// in exile. A card that goes anywhere else is not found.
+pub(crate) fn rebound_source_context(
+    state: &GameState,
+    spell: ObjectId,
+) -> Option<TriggerSourceContext> {
+    let object = state.objects.get(&spell)?;
+    let source = ObjectIncarnationRef::from_object(object);
+    let mut context = exact_source_context(state, source)?;
+    if object.zone == Zone::Stack {
+        let card = crate::game::merge::departure_successor(source.object_id, source.incarnation);
+        follow_source(&mut context, card, Zone::Exile);
+    }
+    Some(context)
+}
+
+/// CR 113.7a + CR 400.7: the source context of one exact object: live while it is
+/// still that object, else captured from its own departure. `None` when it left
+/// without a record.
+pub(crate) fn exact_source_context(
+    state: &GameState,
+    source: ObjectIncarnationRef,
+) -> Option<TriggerSourceContext> {
+    let live = state.objects.get(&source.object_id);
+    let latch = |object| crate::game::triggers::trigger_source_context_for_latch(state, object);
+    if let Some(object) = live.filter(|object| object.incarnation == source.incarnation) {
+        return Some(latch(object));
+    }
+    let lki =
+        crate::game::filter::exit_lki_for_incarnation(state, source.object_id, source.incarnation)?;
+    let mut context = state
+        .incarnation_departure_record(source)
+        .and_then(|record| record.trigger_source_context())
+        .cloned()
+        .or_else(|| live.map(latch))?;
+    context.identity.reference = source;
+    // CR 608.2h: the context describes the source as it left, not as the
+    // object it became.
+    context.lki = lki.clone();
+    Some(context)
 }
 
 /// CR 113.7a + CR 400.7 + CR 603.7e: the source context of a creating ability
@@ -72,35 +166,24 @@ fn untriggered_source_context(
     state: &GameState,
     ability: &ResolvedAbility,
 ) -> Option<TriggerSourceContext> {
-    let live = state.objects.get(&ability.source_id);
-    let latch = |object| crate::game::triggers::trigger_source_context_for_latch(state, object);
     let incarnations = [
         ability.announced_source_incarnation,
         ability.source_incarnation,
     ];
-    for incarnation in incarnations.into_iter().flatten() {
-        if let Some(object) = live.filter(|object| object.incarnation == incarnation) {
-            return Some(latch(object));
-        }
-        let pin = ObjectIncarnationRef::of(ability.source_id, incarnation);
-        let Some(lki) =
-            crate::game::filter::exit_lki_for_incarnation(state, pin.object_id, pin.incarnation)
-        else {
-            continue;
-        };
-        let mut context = state
-            .incarnation_departure_record(pin)
-            .and_then(|record| record.trigger_source_context())
-            .cloned()
-            .or_else(|| live.map(latch))?;
-        context.identity.reference = pin;
-        // CR 608.2h: the context describes the source as it left, not as the
-        // object it became.
-        context.lki = lki.clone();
-        return Some(context);
+    let recorded = incarnations.into_iter().flatten().find_map(|incarnation| {
+        exact_source_context(
+            state,
+            ObjectIncarnationRef::of(ability.source_id, incarnation),
+        )
+    });
+    if recorded.is_some() {
+        return recorded;
     }
     // A spell, or a source whose departure left no record.
-    let mut context = latch(live?);
+    let mut context = crate::game::triggers::trigger_source_context_for_latch(
+        state,
+        state.objects.get(&ability.source_id)?,
+    );
     if let Some(announced) = ability.announced_source_incarnation {
         context.identity.reference.incarnation = announced;
     }

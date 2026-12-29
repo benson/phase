@@ -1,3 +1,4 @@
+use crate::game::effects::delayed_trigger;
 use crate::types::ability::{CardPlayMode, Effect, ResolvedAbility, TargetFilter, TargetRef};
 use crate::types::game_state::{DelayedTrigger, GameState};
 use crate::types::identifiers::ObjectId;
@@ -65,6 +66,10 @@ pub fn arm_rebound(
     );
     // CR 702.88a: "you may cast" is an optional effect.
     inner.optional = true;
+    delayed_trigger::set_delayed_source(
+        &mut inner,
+        delayed_trigger::rebound_source_context(state, exiled_id),
+    );
 
     let rebound_cast = DelayedTrigger {
         // CR 603.7b: fires once at the controller's next upkeep.

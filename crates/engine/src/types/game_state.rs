@@ -15067,6 +15067,11 @@ pub struct EpicEffect {
     /// upkeep copy clones. `None`-equivalent handling lives in the resolver:
     /// if the object has left the game the copy is a no-op (last-known-info).
     pub prototype_id: ObjectId,
+    /// CR 113.7 + CR 603.7d: the spell as it resolved. It is the source of every
+    /// upkeep copy trigger; the card it became is a new object (CR 400.7).
+    /// `None` only in a save written before this was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Box<TriggerSourceContext>>,
     /// Snapshot of the Epic spell's resolved ability, the one home of the
     /// spell each upkeep copy resolves; the copy's `Effect::EpicCopy` trigger
     /// names it by handle (`EpicEffectId`).

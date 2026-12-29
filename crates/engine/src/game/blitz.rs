@@ -21,6 +21,7 @@
 //! granted-Evoke's runtime trigger) sidesteps that entirely: the trigger is part
 //! of the dying object's last-known information and fires normally (CR 603.10a).
 
+use crate::game::effects::delayed_trigger;
 use crate::game::game_object::GameObject;
 use crate::types::ability::{
     AbilityDefinition, AbilityKind, ContinuousModification, DelayedTriggerCondition,
@@ -73,8 +74,12 @@ pub(crate) fn install_blitz_riders(
     }
 
     // CR 702.152a: "Sacrifice the permanent at the beginning of the next end step."
-    let sacrifice =
+    let mut sacrifice =
         ResolvedAbility::new(sacrifice_self_effect(), Vec::new(), object_id, controller);
+    delayed_trigger::set_delayed_source(
+        &mut sacrifice,
+        delayed_trigger::permanent_spell_source_context(state, object_id),
+    );
     crate::game::triggers::install_delayed_trigger(
         state,
         DelayedTrigger {

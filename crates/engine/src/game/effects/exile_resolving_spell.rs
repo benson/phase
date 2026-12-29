@@ -10,6 +10,7 @@
 //! from among cards exiled with this artifact") can refer to the accumulating
 //! set.
 
+use crate::game::effects::delayed_trigger;
 use crate::game::targeting::extract_source_from_event;
 use crate::types::ability::{
     CastingPermission, DelayedTriggerCondition, DelayedTriggerKind, Effect, EffectError,
@@ -17,7 +18,7 @@ use crate::types::ability::{
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{DelayedTrigger, GameState};
-use crate::types::identifiers::ObjectId;
+use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use crate::types::player::PlayerId;
 use crate::types::zones::Zone;
 
@@ -99,7 +100,7 @@ pub fn apply_exile_rider(
     state: &mut GameState,
     exiled_id: ObjectId,
     controller: PlayerId,
-    source_id: ObjectId,
+    source: Option<ObjectIncarnationRef>,
     rider: ExiledSpellRider,
     events: &mut Vec<GameEvent>,
 ) {
@@ -111,7 +112,7 @@ pub fn apply_exile_rider(
             state,
             exiled_id,
             controller,
-            source_id,
+            source,
             destination,
             timing,
             events,
@@ -121,6 +122,7 @@ pub fn apply_exile_rider(
         // stamped and the `BecomesPlotted` event fires exactly as for the
         // Aven Interrupter-class "exile ... it becomes plotted" grant.
         ExiledSpellRider::BecomePlotted => {
+            let source_id = source.map_or(exiled_id, |source| source.object_id);
             grant_plotted(state, exiled_id, controller, source_id, events)
         }
     }
@@ -168,12 +170,13 @@ fn arm_return_to(
     state: &mut GameState,
     exiled_id: ObjectId,
     controller: PlayerId,
-    source_id: ObjectId,
+    source: Option<ObjectIncarnationRef>,
     destination: Zone,
     timing: DelayedTriggerCondition,
     events: &mut Vec<GameEvent>,
 ) {
-    let ability = ResolvedAbility::new(
+    let source_id = source.map_or(exiled_id, |source| source.object_id);
+    let mut ability = ResolvedAbility::new(
         Effect::ChangeZone {
             actor: crate::types::ability::LibraryInstructionActor::Controller,
             library_shuffle: Default::default(),
@@ -213,6 +216,10 @@ fn arm_return_to(
         // A future opponent-cast carrier of this rider would need the stamping
         // ability's controller carried on the marker instead.
         controller,
+    );
+    delayed_trigger::set_delayed_source(
+        &mut ability,
+        source.and_then(|source| delayed_trigger::exact_source_context(state, source)),
     );
 
     crate::game::triggers::install_delayed_trigger(

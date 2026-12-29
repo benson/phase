@@ -3,5 +3,5 @@
     "full",
     "wire"
   ],
-  "reason": "StackAbility filters carry the source quality"
+  "reason": "StackAbility filters carry the source quality; epic effects carry their spell's source context"
 }

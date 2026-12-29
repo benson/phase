@@ -16,6 +16,7 @@
 //! whose dash cost was paid makes their *presence* the gate, with no dependence
 //! on `cast_variant_paid` surviving zone changes.
 
+use crate::game::effects::delayed_trigger;
 use crate::types::ability::{
     ContinuousModification, DelayedTriggerCondition, DelayedTriggerKind, Duration, Effect,
     ResolvedAbility, TargetFilter,
@@ -58,11 +59,15 @@ pub(crate) fn install_dash_riders(
     // at the beginning of the next end step." A one-shot delayed trigger; the
     // `origin: Battlefield` zone-change silently no-ops if the permanent has
     // already left the battlefield (CR 400.7, `process_one_zone_move`).
-    let return_to_hand = ResolvedAbility::new(
+    let mut return_to_hand = ResolvedAbility::new(
         return_to_owner_hand_effect(),
         Vec::new(),
         object_id,
         controller,
+    );
+    delayed_trigger::set_delayed_source(
+        &mut return_to_hand,
+        delayed_trigger::permanent_spell_source_context(state, object_id),
     );
     crate::game::triggers::install_delayed_trigger(
         state,

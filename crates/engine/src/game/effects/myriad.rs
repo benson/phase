@@ -1,3 +1,4 @@
+use crate::game::effects::delayed_trigger;
 use crate::game::{combat, players};
 use crate::types::ability::{
     DelayedTriggerCondition, DelayedTriggerKind, Effect, EffectError, QuantityExpr,
@@ -71,7 +72,7 @@ pub fn resolve(
     }
 
     if !created.is_empty() {
-        let exile_tokens = DelayedTrigger {
+        let mut exile_tokens = DelayedTrigger {
             condition: DelayedTriggerCondition::AtNextPhase {
                 phase: Phase::EndCombat,
             },
@@ -107,6 +108,11 @@ pub fn resolve(
             kind: DelayedTriggerKind::Ordinary,
             provenance: crate::types::identifiers::DelayedInstallIdentity::LegacyDelayed,
         };
+        // CR 603.7e: its source is the source of the myriad ability.
+        delayed_trigger::set_delayed_source(
+            &mut exile_tokens.ability,
+            delayed_trigger::delayed_source_context(state, ability, ability.source_id),
+        );
         crate::game::triggers::install_delayed_trigger(state, exile_tokens, events);
     }
 

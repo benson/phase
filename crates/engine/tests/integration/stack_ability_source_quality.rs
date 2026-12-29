@@ -11,11 +11,11 @@ use engine::game::combat::AttackTarget;
 use engine::game::dungeon::DungeonId;
 use engine::game::scenario::{CardBuilder, GameRunner, GameScenario, P0, P1};
 use engine::types::ability::{AbilityCost, AbilityTag, Effect, TargetRef};
-use engine::types::actions::GameAction;
+use engine::types::actions::{AlternativeCastDecision, GameAction};
 use engine::types::card_type::CoreType;
-use engine::types::game_state::{CastPaymentMode, WaitingFor};
+use engine::types::game_state::{CastPaymentMode, CombatDamageAssignmentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
-use engine::types::mana::{ManaColor, ManaCost, ManaType, ManaUnit};
+use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaPool, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
@@ -72,6 +72,39 @@ const MURDER: &str = "Destroy target creature.";
 const DREGSCAPE_ZOMBIE: &str = "Unearth {B} ({B}: Return this card from your graveyard to the battlefield. It gains haste. Exile it at the beginning of the next end step or if it would leave the battlefield. Unearth only as a sorcery.)";
 const ASHNODS_HARVESTER: &str = "Whenever this creature attacks, exile target card from a graveyard.\nUnearth {1}{B} ({1}{B}: Return this card from your graveyard to the battlefield. It gains haste. Exile it at the beginning of the next end step or if it would leave the battlefield. Unearth only as a sorcery.)";
 const DEATHKNELL_KAMI: &str = "Flying\n{2}: This creature gets +1/+1 until end of turn. Sacrifice it at the beginning of the next end step.\nSoulshift 1 (When this creature dies, you may return target Spirit card with mana value 1 or less from your graveyard to your hand.)";
+const BROODBIRTH_VIPER: &str = "Myriad (Whenever this creature attacks, for each opponent other than defending player, you may create a token copy that's tapped and attacking that player or a planeswalker they control. Exile the tokens at end of combat.)\nWhenever this creature deals combat damage to a player, you may draw a card.";
+const FERVOR: &str = "Creatures you control have haste. (They can attack and {T} as soon as they come under your control.)";
+const DALEK_SQUADRON: &str = "Menace\nMyriad (Whenever this creature attacks, for each opponent other than defending player, you may create a token copy that's tapped and attacking that player or a planeswalker they control. Exile the tokens at end of combat.)";
+const ZURGO_BELLSTRIKER: &str = "Zurgo can't block creatures with power 2 or greater.\nDash {1}{R} (You may cast this spell for its dash cost. If you do, it gains haste, and it's returned from the battlefield to its owner's hand at the beginning of the next end step.)";
+const MAYHEM_PATROL: &str = "Menace (This creature can't be blocked except by two or more creatures.)\nWhenever this creature attacks, target creature gets +1/+0 until end of turn.\nBlitz {1}{R} (If you cast this spell for its blitz cost, it gains haste and \"When this creature dies, draw a card.\" Sacrifice it at the beginning of the next end step.)";
+const MECHANOZOA: &str = "When this creature enters, tap target artifact or creature an opponent controls and put a stun counter on it. (If a permanent with a stun counter would become untapped, remove one from it instead.)\nWarp {2}{U} (You may cast this card from your hand for its warp cost. Exile this creature at the beginning of the next end step, then you may cast it from exile on a later turn.)";
+const IMPULSIVE_PILFERER: &str = "When this creature dies, create a Treasure token. (It's an artifact with \"{T}, Sacrifice this token: Add one mana of any color.\")\nEncore {3}{R} ({3}{R}, Exile this card from your graveyard: For each opponent, create a token copy that attacks that opponent this turn if able. They gain haste. Sacrifice them at the beginning of the next end step. Activate only as a sorcery.)";
+const FEATHER: &str = "Flying\nWhenever you cast an instant or sorcery spell that targets a creature you control, exile that card instead of putting it into your graveyard as it resolves. If you do, return it to your hand at the beginning of the next end step.";
+const GIANT_GROWTH: &str = "Target creature gets +3/+3 until end of turn.";
+const SURVIVAL_CACHE: &str = "You gain 2 life. Then if you have more life than an opponent, draw a card.\nRebound (If you cast this spell from your hand, exile it as it resolves. At the beginning of your next upkeep, you may cast this card from exile without paying its mana cost.)";
+const MOONLACE: &str = "Target spell or permanent becomes colorless.";
+const ENDLESS_SWARM: &str = "Create a 1/1 green Snake creature token for each card in your hand.\nEpic (For the rest of the game, you can't cast spells. At the beginning of each of your upkeeps, copy this spell except for its epic ability.)";
+const TWINCAST: &str =
+    "Copy target instant or sorcery spell. You may choose new targets for the copy.";
+const CASTLE: &str = "Untapped creatures you control get +0/+2.";
+const FIREBENDING_STUDENT: &str = "Prowess (Whenever you cast a noncreature spell, this creature gets +1/+1 until end of turn.)\nFirebending X, where X is this creature's power. (Whenever this creature attacks, add X {R}. This mana lasts until end of combat.)";
+const ROT_CURSE_RAKSHASA: &str = "Trample\nDecayed (This creature can't block. When it attacks, sacrifice it at end of combat.)\nRenew — {X}{B}{B}, Exile this card from your graveyard: Put a decayed counter on each of X target creatures. Activate only as a sorcery.";
+const SHOCK: &str = "Shock deals 2 damage to any target.";
+const LIGHTNING_BOLT: &str = "Lightning Bolt deals 3 damage to any target.";
+const BENALISH_MARSHAL: &str = "Other creatures you control get +1/+1.";
+const MONASTERY_SWIFTSPEAR: &str = "Haste\nProwess (Whenever you cast a noncreature spell, this creature gets +1/+1 until end of turn.)";
+const DEADLY_DISPUTE: &str = "As an additional cost to cast this spell, sacrifice an artifact or creature.\nDraw two cards and create a Treasure token. (It's an artifact with \"{T}, Sacrifice this token: Add one mana of any color.\")";
+const ADRIX_AND_NEV: &str = "Ward {2} (Whenever this creature becomes the target of a spell or ability an opponent controls, counter it unless that player pays {2}.)\nIf one or more tokens would be created under your control, twice that many of those tokens are created instead.";
+const LORD_OF_ATLANTIS: &str = "Other Merfolk get +1/+1 and have islandwalk. (They can't be blocked as long as defending player controls an Island.)";
+const BONE_SPLINTERS: &str =
+    "As an additional cost to cast this spell, sacrifice a creature.\nDestroy target creature.";
+const SOLEMNITY: &str = "Players can't get counters.\nCounters can't be put on artifacts, creatures, enchantments, or lands.";
+const MYCOSYNTH_LATTICE: &str = "All permanents are artifacts in addition to their other types.\nAll cards that aren't on the battlefield, spells, and permanents are colorless.\nPlayers may spend mana as though it were mana of any color.";
+const ABERRANT: &str = "Ravenous (This creature enters with X +1/+1 counters on it. If X is 5 or more, draw a card when it enters.)\nTrample\nHeavy Power Hammer — Whenever this creature deals combat damage to a player, destroy target artifact or enchantment that player controls.";
+const LITHOBRAKING: &str = "Create a Lander token. Then you may sacrifice an artifact. When you do, Lithobraking deals 2 damage to each creature. (A Lander token is an artifact with \"{2}, {T}, Sacrifice this token: Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.\")";
+const LAPIS_ORB: &str = "{T}: Add {U}. When you spend this mana to cast a Dragon creature spell, scry 2. (Look at the top two cards of your library, then put any number of them on the bottom and the rest on top in any order.)";
+const DRAGON_HATCHLING: &str = "Flying\n{R}: This creature gets +1/+0 until end of turn.";
+const TENACIOUS_PUP: &str = "When this creature enters, you gain 1 life. You get a one-time boon with \"When you cast a creature spell, that creature enters with an additional +1/+1 counter, trample counter, and vigilance counter on it.\"";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -1003,6 +1036,724 @@ fn a_copied_ability_keeps_its_source() {
     cast(&mut r, P1, rust, rod_copy);
     resolve_all(&mut r);
     assert_eq!(r.life(P1), 20 - 3);
+}
+
+// ---------------------------------------------------------------------------
+// Delayed abilities that a keyword or a replacement effect creates
+// ---------------------------------------------------------------------------
+
+/// Answers prompts and passes priority until `done`: accepts optional effects,
+/// declares no attack, and blocks with `blocks`.
+fn drive(r: &mut GameRunner, blocks: &[(ObjectId, ObjectId)], done: impl Fn(&GameRunner) -> bool) {
+    for _ in 0..400 {
+        if matches!(r.state().waiting_for, WaitingFor::Priority { .. }) && done(r) {
+            return;
+        }
+        let action = match &r.state().waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { player, .. } => GameAction::DeclareBlockers {
+                assignments: if *player == P1 {
+                    blocks.to_vec()
+                } else {
+                    vec![]
+                },
+            },
+            WaitingFor::AssignCombatDamage {
+                total_damage,
+                blockers,
+                ..
+            } => GameAction::AssignCombatDamage {
+                mode: CombatDamageAssignmentMode::Normal,
+                assignments: vec![(blockers[0].blocker_id, *total_damage)],
+                trample_damage: 0,
+                controller_damage: 0,
+            },
+            WaitingFor::DiscardToHandSize { cards, count, .. } => GameAction::SelectCards {
+                cards: cards[..*count].to_vec(),
+            },
+            _ => {
+                assert!(answer_prompt(r));
+                continue;
+            }
+        };
+        r.act(action).expect("prompt answered");
+    }
+    panic!("never reached: {:?}", r.state().waiting_for);
+}
+
+fn top(r: &GameRunner) -> ObjectId {
+    r.state().stack.back().expect("stack entry").id
+}
+
+/// Puts P0's Rod of Ruin ability on the stack, then checks that `copier` may
+/// target it, and may target `ability` exactly when `legal`.
+fn assert_copier_offered(
+    r: &GameRunner,
+    copier: ObjectId,
+    rod: ObjectId,
+    ability: ObjectId,
+    legal: bool,
+) {
+    assert!(r.state().stack.iter().any(|entry| entry.id == ability));
+    let mut probe = GameRunner::from_state(r.state().clone());
+    fill_mana(&mut probe);
+    let rod_ability = activate(&mut probe, P0, rod, 0, at(P1));
+    let offer = offered(&probe, P0, copy_action(&probe, copier));
+    assert!(offer.contains(&rod_ability), "{offer:?}");
+    assert_eq!(offer.contains(&ability), legal, "{offer:?}");
+}
+
+fn token_named(r: &GameRunner, name: &str) -> ObjectId {
+    r.state()
+        .battlefield
+        .iter()
+        .copied()
+        .find(|id| r.state().objects[id].is_token && r.state().objects[id].name == name)
+        .unwrap_or_else(|| panic!("no {name} token"))
+}
+
+/// V7f. CR 603.7e + CR 113.7a: myriad's delayed exile comes from the creature
+/// with myriad, here as it last existed before it died in combat.
+#[test]
+fn the_delayed_exile_of_myriad_comes_from_the_attacker() {
+    for artifact in [true, false] {
+        let mut s = GameScenario::new_n_player(3, 42);
+        s.at_phase(Phase::PreCombatMain);
+        let tawnos = tawnos(&mut s, P0);
+        let transmuter = transmuter(&mut s, P0);
+        let rod = rod(&mut s, P0);
+        let viper = s
+            .add_creature(P0, "Broodbirth Viper", 3, 3)
+            .from_oracle_text_with_keywords(&["Myriad"], BROODBIRTH_VIPER)
+            .id();
+        let wurm = s.add_creature(P1, "Craw Wurm", 6, 4).id();
+        s.with_library_top(P0, &["Plains"; 12]);
+        let mut r = started(s);
+        if artifact {
+            activate(&mut r, P0, transmuter, 0, on(viper));
+            resolve_all(&mut r);
+        }
+        assert_eq!(has_type(&r, viper, CoreType::Artifact), artifact);
+        r.advance_to_combat();
+        r.declare_attackers(&[(viper, AttackTarget::Player(P1))])
+            .expect("attack");
+        drive(&mut r, &[(wurm, viper)], |r| {
+            r.state().phase == Phase::EndCombat && !r.state().stack.is_empty()
+        });
+        assert_eq!(r.state().objects[&viper].zone, Zone::Graveyard);
+        assert!(!has_type(&r, viper, CoreType::Artifact));
+        let token = token_named(&r, "Broodbirth Viper");
+
+        let exile = entry_of(&r, viper);
+        assert_copier_offered(&r, tawnos, rod, exile, artifact);
+        resolve_all(&mut r);
+        assert!(!r.state().battlefield.contains(&token));
+    }
+}
+
+/// V7g. The same when the creature with myriad was a token, which has ceased to
+/// exist (CR 704.5d).
+#[test]
+fn the_delayed_exile_of_myriad_keeps_a_token_attacker_as_its_source() {
+    let mut s = GameScenario::new_n_player(3, 42);
+    s.at_phase(Phase::PreCombatMain);
+    let tawnos = tawnos(&mut s, P0);
+    let echo = echo(&mut s, P0);
+    let archaic = archaic(&mut s, P0);
+    let rod = rod(&mut s, P0);
+    s.add_artifact_from_oracle(P0, "Mirrorworks", MIRRORWORKS);
+    s.add_enchantment_from_oracle(P0, "Fervor", FERVOR);
+    let squadron = s
+        .add_creature_to_hand(P0, "Dalek Squadron", 3, 3)
+        .as_artifact_creature()
+        .from_oracle_text_with_keywords(&["Menace", "Myriad"], DALEK_SQUADRON)
+        .with_mana_cost(ManaCost::zero())
+        .with_color(vec![ManaColor::Black])
+        .id();
+    let wurms = [(); 2].map(|()| s.add_creature(P1, "Craw Wurm", 6, 4).id());
+    let mut r = started(s);
+    let squadron_cast = cast_action(&r, squadron);
+    take(&mut r, P0, squadron_cast, None);
+    drive(&mut r, &[], |r| r.state().stack.is_empty());
+    let attacker = token_named(&r, "Dalek Squadron");
+    r.advance_to_combat();
+    r.declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+        .expect("attack");
+    drive(&mut r, &wurms.map(|wurm| (wurm, attacker)), |r| {
+        r.state().phase == Phase::EndCombat && !r.state().stack.is_empty()
+    });
+    assert!(!r.state().objects.contains_key(&attacker));
+
+    let exile = entry_of(&r, attacker);
+    assert_copier_offered(&r, tawnos, rod, exile, true);
+    // A black source: the last known information is that of the token.
+    assert_copier_offered(&r, archaic, rod, exile, false);
+    fill_mana(&mut r);
+    assert_eq!(offered(&r, P0, copy_action(&r, echo)), [exile]);
+}
+
+/// V7h. CR 603.7g + CR 400.7: dash, blitz and warp are static abilities of the
+/// spell, so the spell is the source of the delayed ability. The permanent is a
+/// new object, which the ability still finds.
+#[test]
+fn the_delayed_ability_of_dash_blitz_and_warp_comes_from_the_spell() {
+    let cases = [
+        ("Zurgo Bellstriker", ZURGO_BELLSTRIKER, "Dash", false),
+        ("Mayhem Patrol", MAYHEM_PATROL, "Blitz", false),
+        ("Mechanozoa", MECHANOZOA, "Warp", true),
+    ];
+    for (name, text, keyword, artifact_spell) in cases {
+        let left_to = match keyword {
+            "Dash" => Zone::Hand,
+            "Blitz" => Zone::Graveyard,
+            _ => Zone::Exile,
+        };
+        let mut s = main_phase();
+        let tawnos = tawnos(&mut s, P0);
+        let transmuter = transmuter(&mut s, P0);
+        let rod = rod(&mut s, P0);
+        let mut card = s.add_creature_to_hand(P0, name, 2, 2);
+        if artifact_spell {
+            card.as_artifact_creature();
+        }
+        let card = card
+            .from_oracle_text_with_keywords(&[keyword], text)
+            .with_mana_cost(ManaCost::generic(6))
+            .id();
+        let mut r = started(s);
+        r.cast(card)
+            .alternative_cast(AlternativeCastDecision::Alternative)
+            .commit();
+        resolve_all(&mut r);
+        assert_eq!(r.state().objects[&card].zone, Zone::Battlefield, "{name}");
+        // Give the permanent the opposite answer.
+        activate(
+            &mut r,
+            P0,
+            transmuter,
+            usize::from(artifact_spell),
+            on(card),
+        );
+        resolve_all(&mut r);
+        assert_eq!(has_type(&r, card, CoreType::Artifact), !artifact_spell);
+        drive(&mut r, &[], |r| r.state().phase == Phase::End);
+        assert_eq!(r.state().stack.len(), 1, "{name}: the delayed ability");
+
+        assert_copier_offered(&r, tawnos, rod, top(&r), artifact_spell);
+        resolve_top(&mut r);
+        assert_eq!(r.state().objects[&card].zone, left_to, "{name}");
+    }
+}
+
+/// V7i. CR 603.7c + CR 400.7: a permanent that was dashed in and then exiled and
+/// returned is a new object, which the delayed ability does not affect.
+#[test]
+fn a_blinked_dash_permanent_stays() {
+    for blink in [true, false] {
+        let mut s = main_phase();
+        let zurgo = s
+            .add_creature_to_hand(P0, "Zurgo Bellstriker", 2, 2)
+            .from_oracle_text_with_keywords(&["Dash"], ZURGO_BELLSTRIKER)
+            .with_mana_cost(ManaCost::generic(6))
+            .id();
+        let cloudshift = instant(&mut s, P0, "Cloudshift", CLOUDSHIFT);
+        let mut r = started(s);
+        r.cast(zurgo)
+            .alternative_cast(AlternativeCastDecision::Alternative)
+            .commit();
+        resolve_all(&mut r);
+        if blink {
+            cast(&mut r, P0, cloudshift, zurgo);
+            resolve_all(&mut r);
+        }
+        drive(&mut r, &[], |r| r.state().phase == Phase::End);
+        assert_eq!(r.state().stack.len(), 1, "the delayed return");
+        resolve_all(&mut r);
+        let expected = if blink { Zone::Battlefield } else { Zone::Hand };
+        assert_eq!(r.state().objects[&zurgo].zone, expected);
+    }
+}
+
+/// V7j. CR 603.7e + CR 113.7a: encore is activated from the graveyard, so its
+/// delayed sacrifice comes from the card as it last existed there.
+#[test]
+fn the_delayed_sacrifice_of_encore_comes_from_the_graveyard_card() {
+    for artifact in [true, false] {
+        let mut s = main_phase();
+        let tawnos = tawnos(&mut s, P0);
+        let rod = rod(&mut s, P0);
+        let mycosynth = artifact.then(|| {
+            s.add_artifact_from_oracle(P0, "Encroaching Mycosynth", ENCROACHING_MYCOSYNTH)
+                .id()
+        });
+        let pilferer = s
+            .add_creature_to_graveyard(P0, "Impulsive Pilferer", 1, 1)
+            .from_oracle_text_with_keywords(&["Encore"], IMPULSIVE_PILFERER)
+            .id();
+        let disenchant = instant(&mut s, P1, "Disenchant", DISENCHANT);
+        let mut r = started(s);
+        let encore = r.state().objects[&pilferer]
+            .abilities
+            .iter()
+            .position(|a| matches!(a.effect.as_ref(), Effect::Encore))
+            .expect("encore ability");
+        activate(&mut r, P0, pilferer, encore, None);
+        resolve_all(&mut r);
+        assert_eq!(has_type(&r, pilferer, CoreType::Artifact), artifact);
+        if let Some(mycosynth) = mycosynth {
+            cast(&mut r, P1, disenchant, mycosynth);
+            resolve_all(&mut r);
+        }
+        assert_eq!(r.state().objects[&pilferer].zone, Zone::Exile);
+        assert!(!has_type(&r, pilferer, CoreType::Artifact));
+        let token = token_named(&r, "Impulsive Pilferer");
+        r.advance_to_combat();
+        r.declare_attackers(&[(token, AttackTarget::Player(P1))])
+            .expect("attack");
+        drive(&mut r, &[], |r| r.state().phase == Phase::End);
+        assert_eq!(r.state().stack.len(), 1, "the delayed sacrifice");
+
+        assert_copier_offered(&r, tawnos, rod, top(&r), artifact);
+        resolve_top(&mut r);
+        assert!(!r.state().battlefield.contains(&token));
+    }
+}
+
+/// V7k. CR 603.7e + CR 113.7a: Feather's delayed return comes from Feather, as
+/// she last existed on the battlefield.
+#[test]
+fn the_delayed_return_of_feather_comes_from_feather() {
+    for artifact in [true, false] {
+        let mut s = main_phase();
+        let tawnos = tawnos(&mut s, P0);
+        let transmuter = transmuter(&mut s, P0);
+        let rod = rod(&mut s, P0);
+        let feather = creature(&mut s, P0, "Feather, the Redeemed", FEATHER)
+            .as_legendary()
+            .id();
+        let growth = instant(&mut s, P0, "Giant Growth", GIANT_GROWTH);
+        let murder = instant(&mut s, P1, "Murder", MURDER);
+        let mut r = started(s);
+        if artifact {
+            activate(&mut r, P0, transmuter, 0, on(feather));
+            resolve_all(&mut r);
+        }
+        assert_eq!(has_type(&r, feather, CoreType::Artifact), artifact);
+        let growth_cast = cast_action(&r, growth);
+        hand_to(&mut r, P0);
+        r.act(growth_cast).expect("cast Giant Growth");
+        r.act(GameAction::ChooseTarget {
+            target: on(transmuter),
+        })
+        .expect("target");
+        resolve_all(&mut r);
+        assert_eq!(r.state().objects[&growth].zone, Zone::Exile);
+        cast(&mut r, P1, murder, feather);
+        resolve_all(&mut r);
+        assert_eq!(r.state().objects[&feather].zone, Zone::Graveyard);
+        drive(&mut r, &[], |r| r.state().phase == Phase::End);
+        assert_eq!(r.state().stack.len(), 1, "the delayed return");
+
+        assert_copier_offered(&r, tawnos, rod, top(&r), artifact);
+        resolve_top(&mut r);
+        assert_eq!(r.state().objects[&growth].zone, Zone::Hand);
+    }
+}
+
+/// V7l. CR 603.7f + CR 113.7a: rebound is a static ability of the spell, so the
+/// spell is the source of the delayed cast. Moonlace changed the spell, not the
+/// card it became, and that card is still found (CR 702.88a).
+#[test]
+fn the_delayed_cast_of_rebound_comes_from_the_spell() {
+    for colorless in [true, false] {
+        let mut s = main_phase();
+        let archaic = archaic(&mut s, P0);
+        let rod = rod(&mut s, P0);
+        let cache = s
+            .add_spell_to_hand(P0, "Survival Cache", false)
+            .from_oracle_text_with_keywords(&["Rebound"], SURVIVAL_CACHE)
+            .with_mana_cost(ManaCost::generic(3))
+            .with_color(vec![ManaColor::White])
+            .id();
+        let moonlace = instant(&mut s, P0, "Moonlace", MOONLACE);
+        let mut r = started(s);
+        let cache_cast = cast_action(&r, cache);
+        take(&mut r, P0, cache_cast, None);
+        if colorless {
+            cast(&mut r, P0, moonlace, cache);
+            resolve_top(&mut r);
+        }
+        assert_eq!(r.state().objects[&cache].color.is_empty(), colorless);
+        resolve_all(&mut r);
+        assert_eq!(r.state().objects[&cache].zone, Zone::Exile);
+        assert!(!r.state().objects[&cache].color.is_empty());
+        assert_eq!(r.life(P0), 22);
+        drive(&mut r, &[], |r| {
+            r.state().phase == Phase::Upkeep && r.state().active_player == P0
+        });
+        assert_eq!(r.state().stack.len(), 1, "the rebound ability");
+
+        assert_copier_offered(&r, archaic, rod, top(&r), colorless);
+        drive(&mut r, &[], |r| r.state().stack.is_empty());
+        assert_eq!(r.life(P0), 24, "the card was cast again");
+    }
+}
+
+/// V7m. CR 603.7d + CR 702.50a: an epic spell is the source of its delayed
+/// ability for the rest of the game, as it was when it resolved, and so is a
+/// copy of one, which has ceased to exist.
+#[test]
+fn the_delayed_copy_of_epic_comes_from_the_spell() {
+    for colorless in [true, false] {
+        let mut s = main_phase();
+        let archaic = archaic(&mut s, P0);
+        let rod = rod(&mut s, P0);
+        s.with_cards_in_hand(P0, &["Plains"]);
+        let swarm = s
+            .add_spell_to_hand(P0, "Endless Swarm", false)
+            .from_oracle_text_with_keywords(&["Epic"], ENDLESS_SWARM)
+            .with_mana_cost(ManaCost::generic(8))
+            .with_color(vec![ManaColor::Green])
+            .id();
+        let moonlace = instant(&mut s, P0, "Moonlace", MOONLACE);
+        let twincast = instant(&mut s, P0, "Twincast", TWINCAST);
+        let wave = instant(&mut s, P1, "Dissonant Wave", DISSONANT_WAVE);
+        let mut r = started(s);
+        let swarm_cast = cast_action(&r, swarm);
+        take(&mut r, P0, swarm_cast, None);
+        cast(&mut r, P0, twincast, swarm);
+        resolve_top(&mut r);
+        assert_eq!(r.state().stack.len(), 2, "the spell and its copy");
+        let copy = top(&r);
+        assert_ne!(copy, swarm);
+        if colorless {
+            cast(&mut r, P0, moonlace, swarm);
+            resolve_top(&mut r);
+        }
+        resolve_all(&mut r);
+        assert!(!r.state().objects.contains_key(&copy));
+        assert!(!r.state().objects[&swarm].color.is_empty());
+        drive(&mut r, &[], |r| {
+            r.state().phase == Phase::Upkeep && r.state().active_player == P0
+        });
+        assert_eq!(r.state().stack.len(), 2, "both epic abilities");
+
+        let of_spell = entry_of(&r, swarm);
+        let of_copy = entry_of(&r, copy);
+        assert_copier_offered(&r, archaic, rod, of_spell, colorless);
+        assert_copier_offered(&r, archaic, rod, of_copy, false);
+        assert_eq!(
+            offered(&r, P1, cast_action(&r, wave)),
+            sorted([of_spell, of_copy])
+        );
+        let snakes = |r: &GameRunner| r.battlefield_count(P0);
+        let before = snakes(&r);
+        resolve_all(&mut r);
+        assert!(snakes(&r) > before, "the spell was copied");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Triggered abilities whose source leaves before they are put on the stack
+// ---------------------------------------------------------------------------
+
+/// V19. CR 113.7a + CR 603.3: a keyword's triggered ability waits until
+/// state-based actions are done, and its source can die to them. It is judged as
+/// it last existed, not as the card in the graveyard.
+#[test]
+fn a_source_that_died_before_its_attack_trigger_was_placed() {
+    // The Castle's bonus ends as the creature is tapped to attack.
+    let cases = [
+        (
+            "Firebending Student",
+            1,
+            2,
+            FIREBENDING_STUDENT,
+            "Firebending",
+        ),
+        ("Rot-Curse Rakshasa", 5, 5, ROT_CURSE_RAKSHASA, "Decayed"),
+    ];
+    for (name, power, toughness, text, keyword) in cases {
+        for artifact in [true, false] {
+            let mut s = main_phase();
+            let tawnos = tawnos(&mut s, P0);
+            let echo = echo(&mut s, P0);
+            let transmuter = transmuter(&mut s, P0);
+            let rod = rod(&mut s, P0);
+            s.add_enchantment_from_oracle(P0, "Castle", CASTLE);
+            let attacker = s
+                .add_creature(P0, name, power, toughness)
+                .from_oracle_text_with_keywords(&[keyword], text)
+                .id();
+            let bolt = instant(&mut s, P1, "Lightning Bolt", LIGHTNING_BOLT);
+            let shock = instant(&mut s, P1, "Shock", SHOCK);
+            let mut r = started(s);
+            if artifact {
+                activate(&mut r, P0, transmuter, 0, on(attacker));
+                resolve_all(&mut r);
+            }
+            cast(&mut r, P1, shock, attacker);
+            resolve_all(&mut r);
+            if toughness > 2 {
+                cast(&mut r, P1, bolt, attacker);
+                resolve_all(&mut r);
+            }
+            assert_eq!(r.state().objects[&attacker].zone, Zone::Battlefield);
+            r.advance_to_combat();
+            r.declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+                .expect("attack");
+            order_triggers(&mut r);
+            assert_eq!(r.state().objects[&attacker].zone, Zone::Graveyard);
+            assert!(!has_type(&r, attacker, CoreType::Artifact));
+
+            let trigger = entry_of(&r, attacker);
+            assert_copier_offered(&r, tawnos, rod, trigger, artifact);
+            fill_mana(&mut r);
+            assert_eq!(offered(&r, P0, copy_action(&r, echo)), [trigger], "{name}");
+        }
+    }
+}
+
+/// V19b. The same for prowess: the sacrifice that pays for the spell removes the
+/// bonus that kept the creature alive.
+#[test]
+fn a_source_that_died_before_its_prowess_was_placed() {
+    for artifact in [true, false] {
+        let mut s = main_phase();
+        let tawnos = tawnos(&mut s, P0);
+        let transmuter = transmuter(&mut s, P0);
+        let rod = rod(&mut s, P0);
+        let marshal = creature(&mut s, P0, "Benalish Marshal", BENALISH_MARSHAL).id();
+        let swiftspear = s
+            .add_creature(P0, "Monastery Swiftspear", 1, 2)
+            .from_oracle_text_with_keywords(&["Haste", "Prowess"], MONASTERY_SWIFTSPEAR)
+            .id();
+        let dispute = s
+            .add_spell_to_hand_from_oracle(P0, "Deadly Dispute", true, DEADLY_DISPUTE)
+            .with_mana_cost(ManaCost::zero())
+            .id();
+        let shock = instant(&mut s, P1, "Shock", SHOCK);
+        let mut r = started(s);
+        if artifact {
+            activate(&mut r, P0, transmuter, 0, on(swiftspear));
+            resolve_all(&mut r);
+        }
+        cast(&mut r, P1, shock, swiftspear);
+        resolve_all(&mut r);
+        assert_eq!(r.state().objects[&swiftspear].zone, Zone::Battlefield);
+        hand_to(&mut r, P0);
+        r.cast(dispute).sacrifice_with(&[marshal]).commit();
+        assert_eq!(r.state().objects[&marshal].zone, Zone::Graveyard);
+        assert_eq!(r.state().objects[&swiftspear].zone, Zone::Graveyard);
+
+        let prowess = entry_of(&r, swiftspear);
+        assert_copier_offered(&r, tawnos, rod, prowess, artifact);
+    }
+}
+
+/// V19c. The same for ward (CR 702.21a): the opponent's own Lord of Atlantis kept
+/// the creature alive until it was sacrificed for the spell that targeted it.
+#[test]
+fn a_source_that_died_before_its_ward_was_placed() {
+    for artifact in [true, false] {
+        let mut s = main_phase();
+        let tawnos = tawnos(&mut s, P0);
+        let transmuter = transmuter(&mut s, P0);
+        let rod = rod(&mut s, P0);
+        let adrix = s
+            .add_creature(P0, "Adrix and Nev, Twincasters", 2, 2)
+            .as_legendary()
+            .with_subtypes(vec!["Merfolk", "Wizard"])
+            .from_oracle_text_with_keywords(&["Ward"], ADRIX_AND_NEV)
+            .id();
+        let lord = s
+            .add_creature_from_oracle(P1, "Lord of Atlantis", 2, 2, LORD_OF_ATLANTIS)
+            .with_subtypes(vec!["Merfolk"])
+            .id();
+        let splinters = s
+            .add_spell_to_hand_from_oracle(P1, "Bone Splinters", false, BONE_SPLINTERS)
+            .with_mana_cost(ManaCost::zero())
+            .id();
+        let shock = instant(&mut s, P0, "Shock", SHOCK);
+        let mut r = started(s);
+        cast(&mut r, P0, shock, adrix);
+        resolve_all(&mut r);
+        if artifact {
+            activate(&mut r, P0, transmuter, 0, on(adrix));
+            resolve_all(&mut r);
+        }
+        assert_eq!(r.state().objects[&adrix].zone, Zone::Battlefield);
+        {
+            let state = r.state_mut();
+            state.active_player = P1;
+            state.priority_player = P1;
+            state.waiting_for = WaitingFor::Priority { player: P1 };
+        }
+        r.cast(splinters)
+            .target_object(adrix)
+            .sacrifice_with(&[lord])
+            .commit();
+        assert_eq!(r.state().objects[&lord].zone, Zone::Graveyard);
+        assert_eq!(r.state().objects[&adrix].zone, Zone::Graveyard);
+
+        let ward = entry_of(&r, adrix);
+        assert_copier_offered(&r, tawnos, rod, ward, artifact);
+    }
+}
+
+/// V19d. The same for ravenous (CR 702.156a): Solemnity keeps the counters off, so
+/// the creature dies as it enters. Under Mycosynth Lattice it was an artifact.
+#[test]
+fn a_source_that_died_before_its_ravenous_was_placed() {
+    for artifact in [true, false] {
+        let mut s = main_phase();
+        let tawnos = tawnos(&mut s, P0);
+        let rod = rod(&mut s, P0);
+        s.add_enchantment_from_oracle(P0, "Solemnity", SOLEMNITY);
+        if artifact {
+            s.add_artifact_from_oracle(P0, "Mycosynth Lattice", MYCOSYNTH_LATTICE);
+        }
+        let aberrant = s
+            .add_creature_to_hand(P0, "Aberrant", 0, 0)
+            .from_oracle_text_with_keywords(&["Ravenous", "Trample"], ABERRANT)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::X, ManaCostShard::Green],
+                generic: 1,
+            })
+            .id();
+        let mut r = started(s);
+        r.cast(aberrant).x(5).commit();
+        drive(&mut r, &[], |r| {
+            r.state().objects[&aberrant].zone == Zone::Graveyard
+        });
+        assert!(!has_type(&r, aberrant, CoreType::Artifact));
+
+        let draw = entry_of(&r, aberrant);
+        assert_copier_offered(&r, tawnos, rod, draw, artifact);
+    }
+}
+
+/// V19e. CR 603.12 + CR 113.7a: a spell's reflexive ability is put on the stack
+/// once the spell has left it, and still comes from the spell.
+#[test]
+fn a_reflexive_ability_comes_from_the_spell_that_created_it() {
+    for colorless in [true, false] {
+        let mut s = main_phase();
+        let archaic = archaic(&mut s, P0);
+        let rod = rod(&mut s, P0);
+        let lithobraking = s
+            .add_spell_to_hand_from_oracle(P0, "Lithobraking", true, LITHOBRAKING)
+            .with_mana_cost(ManaCost::zero())
+            .with_color(vec![ManaColor::Red])
+            .id();
+        let moonlace = instant(&mut s, P0, "Moonlace", MOONLACE);
+        let mut r = started(s);
+        let lithobraking_cast = cast_action(&r, lithobraking);
+        take(&mut r, P0, lithobraking_cast, None);
+        if colorless {
+            cast(&mut r, P0, moonlace, lithobraking);
+            resolve_top(&mut r);
+        }
+        for _ in 0..12 {
+            let action = match &r.state().waiting_for {
+                WaitingFor::Priority { .. }
+                    if r.state().objects[&lithobraking].zone == Zone::Graveyard =>
+                {
+                    break
+                }
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                WaitingFor::OptionalEffectChoice { .. } => {
+                    GameAction::DecideOptionalEffect { accept: true }
+                }
+                _ => GameAction::SelectCards {
+                    cards: vec![token_named(&r, "Lander")],
+                },
+            };
+            r.act(action).expect("resolve Lithobraking");
+        }
+        assert!(!r.state().objects[&lithobraking].color.is_empty());
+
+        let damage = entry_of(&r, lithobraking);
+        assert_copier_offered(&r, archaic, rod, damage, colorless);
+    }
+}
+
+/// V19f. CR 603.7e + CR 704.5d: "when you spend this mana" comes from the object
+/// that made the mana, here a token destroyed while the mana was unspent.
+#[test]
+fn a_mana_trigger_keeps_a_destroyed_token_as_its_source() {
+    let mut s = main_phase();
+    let tawnos = tawnos(&mut s, P0);
+    let rod = rod(&mut s, P0);
+    s.add_artifact_from_oracle(P0, "Mirrorworks", MIRRORWORKS);
+    let orb = s
+        .add_artifact_to_hand_from_oracle(P0, "Lapis Orb of Dragonkind", LAPIS_ORB)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let hatchling = s
+        .add_creature_to_hand_from_oracle(P0, "Dragon Hatchling", 0, 1, DRAGON_HATCHLING)
+        .with_subtypes(vec!["Dragon"])
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 1,
+        })
+        .id();
+    let disenchant = instant(&mut s, P1, "Disenchant", DISENCHANT);
+    let mut r = started(s);
+    let orb_cast = cast_action(&r, orb);
+    take(&mut r, P0, orb_cast, None);
+    drive(&mut r, &[], |r| r.state().stack.is_empty());
+    let token = token_named(&r, "Lapis Orb of Dragonkind");
+    // One red mana, and the token's blue mana.
+    let red = ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![]);
+    r.state_mut().players[0].mana_pool = ManaPool::from_units([red]);
+    r.act(activation(token, 0)).expect("tap the token for mana");
+    cast(&mut r, P1, disenchant, token);
+    resolve_all(&mut r);
+    assert!(!r.state().objects.contains_key(&token));
+    hand_to(&mut r, P0);
+    let hatchling_cast = cast_action(&r, hatchling);
+    r.act(hatchling_cast).expect("cast the Dragon");
+    assert_eq!(r.state().stack.len(), 2, "the Dragon and the scry");
+
+    let scry = entry_of(&r, token);
+    assert_copier_offered(&r, tawnos, rod, scry, true);
+}
+
+/// V20. A one-time boon is an ability with no source (Alchemy; no CR entry), so
+/// the creature that created it is not one.
+#[test]
+fn a_one_time_boon_has_no_source() {
+    let mut s = main_phase();
+    let echo = echo(&mut s, P0);
+    let pyro = pyromancer(&mut s, P0);
+    let pup = s
+        .add_creature_to_hand_from_oracle(P0, "Tenacious Pup", 1, 2, TENACIOUS_PUP)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let rager = s
+        .add_creature_to_hand_from_oracle(P0, "Phyrexian Rager", 2, 2, PHYREXIAN_RAGER)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut r = started(s);
+    let pup_cast = cast_action(&r, pup);
+    take(&mut r, P0, pup_cast, None);
+    resolve_all(&mut r);
+    let rager_cast = cast_action(&r, rager);
+    hand_to(&mut r, P0);
+    r.act(rager_cast).expect("cast a creature spell");
+    assert_eq!(r.state().stack.len(), 2, "the spell and the boon's ability");
+    assert_ne!(top(&r), rager);
+    let pyro_ability = activate(&mut r, P0, pyro, 0, at(P1));
+
+    assert_eq!(offered(&r, P0, copy_action(&r, echo)), [pyro_ability]);
 }
 
 // ---------------------------------------------------------------------------

@@ -5773,6 +5773,12 @@ pub(super) fn stack_ability_source_matches(
             trigger_event,
             ..
         } => {
+            // Digital-only Alchemy (no CR entry): a one-time boon is an ability with
+            // no source; its `trigger_source` names only the object that created it.
+            // The inherent triggers (CR 726.2, 727.2) carry the same id.
+            if ability.source_id == ObjectId(0) {
+                return false;
+            }
             if let Some(source) = &ability.trigger_source {
                 // CR 603.7e + CR 113.7a: a delayed ability's identity may follow its
                 // source to the object it became (`delayed_source_context`), so that

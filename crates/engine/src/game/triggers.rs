@@ -11951,6 +11951,9 @@ fn collect_pending_triggers_with_collection(
     // rank/order by team while preserving the real trigger controller on each
     // pending trigger.
     pending.sort_by_key(|t| trigger_placement_key(state, t));
+    for context in &mut pending {
+        pin_observed_source(state, &mut context.pending.ability);
+    }
     pending
 }
 
@@ -16207,10 +16210,37 @@ fn triggered_mana_sidecar_owns_local_collection(state: &GameState) -> bool {
     sidecar_node.is_some() || marker.is_some()
 }
 
+/// CR 113.7a + CR 400.7: a queued trigger waits for state-based actions and the
+/// rest of a resolution, so its source can leave before it is put on the stack.
+/// Pin the object that is its source now; an ability built from a trigger
+/// definition already carries it. A source that is already gone (a token spent
+/// for mana) is the last object recorded under its id.
+fn pin_observed_source(state: &GameState, ability: &mut ResolvedAbility) {
+    if ability.trigger_source.is_some() || ability.source_incarnation.is_some() {
+        return;
+    }
+    let incarnation = match state.objects.get(&ability.source_id) {
+        Some(object) => Some(object.incarnation),
+        None => state
+            .lki_by_incarnation
+            .get(&ability.source_id)
+            .and_then(|history| {
+                // Picks the latest record; no game quantity is read.
+                super::extremum::without_extremum_reads(|| {
+                    super::extremum::greatest(history.keys().copied())
+                })
+            }),
+    };
+    if incarnation.is_some() {
+        ability.set_source_incarnation_recursive(incarnation);
+    }
+}
+
 /// CR 603.12 + CR 603.3b: Queue a synthetic reflexive or cost-payment trigger
 /// for the same post-announcement stack-placement path as event-collected
 /// triggers. This collector never drains or mutates trigger-construction state.
-pub(crate) fn defer_pending_trigger(state: &mut GameState, trigger: PendingTrigger) {
+pub(crate) fn defer_pending_trigger(state: &mut GameState, mut trigger: PendingTrigger) {
+    pin_observed_source(state, &mut trigger.ability);
     defer_pending(state, vec![PendingTriggerContext::single(trigger)]);
 }
 
@@ -16219,8 +16249,9 @@ pub(crate) fn defer_pending_trigger(state: &mut GameState, trigger: PendingTrigg
 /// one-member legal target set) the parent-side construction path used.
 pub(crate) fn defer_pending_trigger_prompting_targets(
     state: &mut GameState,
-    trigger: PendingTrigger,
+    mut trigger: PendingTrigger,
 ) {
+    pin_observed_source(state, &mut trigger.ability);
     let mut context = PendingTriggerContext::single(trigger);
     context.target_prompt_policy = TriggerTargetPromptPolicy::Explicit;
     defer_pending(state, vec![context]);

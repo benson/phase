@@ -1333,10 +1333,19 @@ fn loop_comparison_of_in_flight_epic_copies_matches_base() {
 
 /// V28: the stack serialization the AI search position hash folds is one byte
 /// sequence for the two orders of an equal-snapshot pair, and two for an
-/// unequal pair.
+/// unequal pair. Each trigger's own source is left out: the two spells are
+/// different objects (CR 400.7) and each is the source of its trigger
+/// (CR 603.7d).
 #[test]
 fn equal_epic_snapshots_serialize_one_stack_in_either_order() {
-    let stack_json = |state: &GameState| serde_json::to_value(&state.stack).unwrap();
+    let stack_json = |state: &GameState| {
+        let mut stack = state.stack.clone();
+        for ability in stack.iter_mut().filter_map(|entry| entry.ability_mut()) {
+            assert!(ability.trigger_source.take().is_some());
+            ability.source_incarnation = None;
+        }
+        serde_json::to_value(&stack).unwrap()
+    };
 
     let (mut runner, _) = stolen_twice(false);
     let turn = runner.state().turn_number;

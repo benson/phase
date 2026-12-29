@@ -1467,7 +1467,7 @@ fn deliver_resolved_spell_off_stack(
                     state,
                     spell_id,
                     spell_controller,
-                    stack_exile_link_source.map_or(spell_id, |source| source.object_id),
+                    stack_exile_link_source,
                     rider,
                     events,
                 );
@@ -7882,13 +7882,13 @@ fn create_warp_delayed_trigger(
             controller,
         ));
     }
-    // CR 400.7: bind the delayed self-reference to the exact source authority.
-    // A blinked return is a distinct incarnation and cannot satisfy this context.
-    if let Some(source) = state.objects.get(&object_id) {
-        delayed_ability.set_trigger_source_recursive(
-            super::triggers::trigger_source_context_for_latch(state, source),
-        );
-    }
+    // CR 400.7: bind the delayed self-reference to the exact permanent the spell
+    // became. A blinked return is a distinct incarnation and cannot satisfy this
+    // context.
+    super::effects::delayed_trigger::set_delayed_source(
+        &mut delayed_ability,
+        super::effects::delayed_trigger::permanent_spell_source_context(state, object_id),
+    );
 
     super::triggers::install_delayed_trigger(
         state,

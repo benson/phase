@@ -29,6 +29,7 @@
 //! (still-legal) targets — is itself a legal choice.
 
 use crate::game::effects::copy_spell::set_resolved_source_recursive;
+use crate::game::effects::delayed_trigger;
 use crate::types::ability::{
     DelayedTriggerCondition, DelayedTriggerKind, Effect, EffectError, EffectKind, ResolvedAbility,
 };
@@ -64,9 +65,16 @@ pub(crate) fn arm_epic(
     spell_ability: ResolvedAbility,
 ) -> EpicEffectId {
     let id = EpicEffectId(state.epic_effects.len() as u64);
+    let source = state.objects.get(&source_id).map(|spell| {
+        let mut source = crate::game::triggers::trigger_source_context_for_latch(state, spell);
+        // The stored spell is the one home of the mana spent on it.
+        source.mana_spent_source_snapshots.clear();
+        Box::new(source)
+    });
     state.epic_effects.push(EpicEffect {
         controller,
         prototype_id: source_id,
+        source,
         spell: Box::new(spell_ability),
     });
     id
@@ -78,6 +86,13 @@ pub(crate) fn arm_epic(
 /// The returned trigger is synthesized on demand each upkeep — it is never
 /// stored in `delayed_triggers`, so cleanup can't purge it.
 pub(crate) fn epic_upkeep_trigger(epic: EpicEffectId, effect: &EpicEffect) -> DelayedTrigger {
+    let mut ability = ResolvedAbility::new(
+        Effect::EpicCopy { epic },
+        Vec::new(),
+        effect.prototype_id,
+        effect.controller,
+    );
+    delayed_trigger::set_delayed_source(&mut ability, effect.source.as_deref().cloned());
     DelayedTrigger {
         condition: DelayedTriggerCondition::AtNextPhaseForPlayer {
             phase: Phase::Upkeep,
@@ -88,12 +103,7 @@ pub(crate) fn epic_upkeep_trigger(epic: EpicEffectId, effect: &EpicEffect) -> De
             // `binding` is unread here; `Controller` is the accurate label.
             binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
         },
-        ability: Box::new(ResolvedAbility::new(
-            Effect::EpicCopy { epic },
-            Vec::new(),
-            effect.prototype_id,
-            effect.controller,
-        )),
+        ability: Box::new(ability),
         controller: effect.controller,
         source_id: effect.prototype_id,
         // Synthesized fresh each upkeep; the one-shot flag is irrelevant because
